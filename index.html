@@ -17,6 +17,13 @@
   .tabs{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap}
   .tabs button{border:1px solid var(--line);background:var(--panel);padding:7px 14px;border-radius:999px;cursor:pointer;font:inherit;font-size:14px}
   .tabs button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .ctrl{display:flex;flex-direction:column;gap:2px}
+  #groups button{font-size:13px;padding:5px 11px}
+  select{padding:8px 12px;border:1px solid var(--line);border-radius:8px;font:inherit;margin-bottom:10px;max-width:100%}
+  #st td.tm,#tt td:first-child{cursor:pointer}
+  #st td.tm:hover{text-decoration:underline}
+  #st th.on{background:#dfe6e2}
+  tr.grp td{background:#eef0ed;font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
   input[type=search]{width:100%;max-width:320px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;font:inherit;margin-bottom:10px}
   .wrap{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px}
   table{border-collapse:collapse;width:100%;font-size:14px}
@@ -37,6 +44,14 @@
   .game td:last-child,.game th:last-child{text-align:center}
   .gt{overflow-x:auto}
   .edge-o{color:var(--good);font-weight:600}
+  .wu{font-size:14px;margin:6px 0 4px;line-height:1.5}
+  .wu p{margin:0 0 6px}
+  .wu .ov{font-weight:600}
+  .wu p.sub{padding-left:10px;border-left:3px solid var(--line);color:#333}
+  details{margin-top:10px}
+  .wu p.ctx{font-size:13px;color:var(--muted)}
+  summary{cursor:pointer;color:var(--accent);font-weight:600;font-size:14px}
+  .auto{color:var(--muted);font-size:11px;margin-bottom:6px}
   .edge-d{color:var(--bad);font-weight:600}
   .dl a{color:var(--accent);margin-right:14px}
   .empty{color:var(--muted);padding:14px;background:var(--panel);border:1px dashed var(--line);border-radius:10px}
@@ -52,10 +67,21 @@
   <p class="note">Opponent-adjusted, garbage time removed. Rank #1 is best on both offense and defense. Edge: <b class="edge-o">Off</b> = offense is 15+ spots better, <b class="edge-d">Def</b> = defense is 15+ spots better.</p>
   <div id="slate" class="games"></div>
 
-  <h2>Team rankings</h2>
-  <div class="tabs"><button data-t="off" class="on">Offense</button><button data-t="def">Defense</button></div>
-  <input type="search" id="q" placeholder="Search teams…">
-  <div class="wrap"><table id="rank"></table></div>
+  <h2 id="stats">Team stats</h2>
+  <p class="note">Every FBS team, offense and defense. #1 is always the best (fewest allowed on defense). Raw stats count every snap; the Adjusted group is opponent-adjusted with garbage time removed. Click a column to sort, or a team to open its profile.</p>
+  <div class="tabs" id="mode"><button data-m="board" class="on">Leaderboard</button><button data-m="team">Team profile</button></div>
+  <div id="board">
+    <div class="ctrl">
+      <div class="tabs" id="side"><button data-s="off" class="on">Offense</button><button data-s="def">Defense</button></div>
+      <div class="tabs" id="groups"></div>
+    </div>
+    <input type="search" id="q" placeholder="Search teams…">
+    <div class="wrap"><table id="st"></table></div>
+  </div>
+  <div id="teamv" style="display:none">
+    <select id="tsel"></select>
+    <div class="wrap"><table id="tt"></table></div>
+  </div>
 
   <h2>Downloads</h2>
   <p class="dl"><a href="team_stats_2026.csv" download>Team stats 2026 (CSV)</a><a href="cfb_games_2026.csv" download>Games 2026 (CSV)</a></p>
@@ -121,7 +147,7 @@ function sideTable(rows){
       const isO = e.endsWith(" O"), isD = e.endsWith(" D");
       const cls = isO ? "edge-o" : (isD ? "edge-d" : "");
       const lab = isO ? "Off" : (isD ? "Def" : "Even");
-      const f = r.stat === "Adj PPA" ? (v => num(v)) : pct;
+      const f = /PPA/.test(r.stat) ? (v => num(v)) : (/yards/i.test(r.stat) ? (v => num(v, 2)) : pct);
       return `<tr><td>${esc(r.stat)}</td><td>${f(r.offense)}</td><td>${r.off_rank ?? "–"}</td><td>${f(r.defense)}</td><td>${r.def_rank ?? "–"}</td><td class="${cls}">${lab}</td></tr>`;
     }).join("") + "</tbody></table>";
 }
@@ -135,24 +161,107 @@ function drawSlate(slate, meta){
     const line = [g.spread, g.total != null ? "O/U " + g.total : null, g.provider].filter(Boolean).map(esc).join(" · ");
     return `<div class="game"><h3>${esc(g.away)} at ${esc(g.home)}</h3>
       <div class="line">${esc(when)}${when && line ? " · " : ""}${line}</div>
+      ${g.writeup ? `<div class="wu">${["away","away_run","away_pass","away_havoc","home","home_run","home_pass","home_havoc","kicking","weather"].map(k => g.writeup[k] ? `<p class="${k.includes("_") ? "sub" : (k === "kicking" || k === "weather" ? "ctx" : "")}">${esc(g.writeup[k])}</p>` : "").join("")}${g.writeup.overall ? `<p class="ov">${esc(g.writeup.overall)}</p>` : ""}</div><div class="auto">Auto-generated from the numbers below.</div>` : ""}
       <h4>${esc(g.away)} offense vs ${esc(g.home)} defense</h4><div class="gt">${sideTable(g.away_off)}</div>
-      <h4>${esc(g.home)} offense vs ${esc(g.away)} defense</h4><div class="gt">${sideTable(g.home_off)}</div></div>`;
+      <h4>${esc(g.home)} offense vs ${esc(g.away)} defense</h4><div class="gt">${sideTable(g.home_off)}</div>
+      ${g.away_run ? `<details><summary>Run, pass and havoc matchups by category</summary>
+        <h4>${esc(g.away)} run offense vs ${esc(g.home)} run defense</h4><div class="gt">${sideTable(g.away_run)}</div>
+        <h4>${esc(g.away)} pass offense vs ${esc(g.home)} pass defense</h4><div class="gt">${sideTable(g.away_pass)}</div>
+        <h4>${esc(g.home)} run offense vs ${esc(g.away)} run defense</h4><div class="gt">${sideTable(g.home_run)}</div>
+        <h4>${esc(g.home)} pass offense vs ${esc(g.away)} pass defense</h4><div class="gt">${sideTable(g.home_pass)}</div>
+        ${g.away_havoc ? `<h4>${esc(g.away)} offense vs ${esc(g.home)} defense: havoc</h4><div class="gt">${sideTable(g.away_havoc)}</div>
+        <h4>${esc(g.home)} offense vs ${esc(g.away)} defense: havoc</h4><div class="gt">${sideTable(g.home_havoc)}</div>` : ""}
+      </details>` : ""}</div>`;
   }).join("");
 }
 
+
+// ---------------- Team stats ----------------
+const ST = {cat: [], off: [], def: [], side: "off", group: null, sortKey: null, mode: "board", ranks: {}};
+const FMT = {
+  pct: v => (v == null || isNaN(v)) ? "–" : (v*100).toFixed(1) + "%",
+  epa: v => num(v, 3), num1: v => num(v, 1), num2: v => num(v, 2)
+};
+function buildRanks(){
+  ["off","def"].forEach(side => {
+    const rows = ST[side], R = {};
+    ST.cat.forEach(c => {
+      const good = side === "off" ? c.good_off : c.good_def;
+      const vals = rows.filter(r => r[c.key] != null && !isNaN(r[c.key]));
+      vals.sort((a,b) => good === "low" ? a[c.key] - b[c.key] : b[c.key] - a[c.key]);
+      const m = {}; let last = null, rk = 0;
+      vals.forEach((r,i) => { if (r[c.key] !== last) { rk = i + 1; last = r[c.key]; } m[r.team] = rk; });
+      R[c.key] = m;
+    });
+    ST.ranks[side] = R;
+  });
+}
+const groups = () => [...new Set(ST.cat.map(c => c.group))];
+function drawGroups(){
+  const el = document.getElementById("groups");
+  el.innerHTML = groups().map(g => `<button data-g="${esc(g)}" class="${g === ST.group ? "on" : ""}">${esc(g)}</button>`).join("");
+  el.querySelectorAll("button").forEach(b => b.onclick = () => { ST.group = b.dataset.g; ST.sortKey = null; drawGroups(); drawBoard(); });
+}
+function drawBoard(){
+  const cols = ST.cat.filter(c => c.group === ST.group);
+  if (!cols.length) { document.getElementById("st").innerHTML = ""; return; }
+  const side = ST.side, R = ST.ranks[side], q = document.getElementById("q").value.toLowerCase();
+  const key = ST.sortKey || (cols.find(c => (side === "off" ? c.good_off : c.good_def) !== "none") || cols[0]).key;
+  const rows = ST[side].filter(r => r.team.toLowerCase().includes(q));
+  rows.sort((a,b) => (R[key][a.team] ?? 9999) - (R[key][b.team] ?? 9999));
+  let h = `<thead><tr><th>#</th><th>Team</th>` + cols.map(c => `<th data-k="${c.key}" class="${c.key === key ? "on" : ""}" title="${esc(c.label)}">${esc(c.label)}</th>`).join("") + `</tr></thead><tbody>`;
+  h += rows.map(r => `<tr><td>${R[key][r.team] ?? "–"}</td><td class="tm" data-t="${esc(r.team)}">${esc(r.team)}</td>` +
+    cols.map(c => `<td>${FMT[c.fmt](r[c.key])}<span class="rk">${R[c.key][r.team] ? "#" + R[c.key][r.team] : ""}</span></td>`).join("") + `</tr>`).join("");
+  const t = document.getElementById("st"); t.innerHTML = h + "</tbody>";
+  t.querySelectorAll("th[data-k]").forEach(th => th.onclick = () => { ST.sortKey = th.dataset.k; drawBoard(); });
+  t.querySelectorAll("td.tm").forEach(td => td.onclick = () => showTeam(td.dataset.t));
+}
+function drawTeam(){
+  const team = document.getElementById("tsel").value;
+  const o = ST.off.find(r => r.team === team) || {}, d = ST.def.find(r => r.team === team) || {};
+  let h = `<thead><tr><th>Stat</th><th>Offense</th><th>#</th><th>Defense (allowed)</th><th>#</th></tr></thead><tbody>`;
+  groups().forEach(g => {
+    h += `<tr class="grp"><td colspan="5">${esc(g)}</td></tr>`;
+    ST.cat.filter(c => c.group === g).forEach(c => {
+      h += `<tr><td>${esc(c.label)}</td><td>${FMT[c.fmt](o[c.key])}</td><td>${ST.ranks.off[c.key][team] ?? "–"}</td><td>${FMT[c.fmt](d[c.key])}</td><td>${ST.ranks.def[c.key][team] ?? "–"}</td></tr>`;
+    });
+  });
+  document.getElementById("tt").innerHTML = h + "</tbody>";
+}
+function setMode(m){
+  ST.mode = m;
+  document.querySelectorAll("#mode button").forEach(b => b.classList.toggle("on", b.dataset.m === m));
+  document.getElementById("board").style.display = m === "board" ? "" : "none";
+  document.getElementById("teamv").style.display = m === "team" ? "" : "none";
+  if (m === "team") drawTeam(); else drawBoard();
+}
+function showTeam(team){ document.getElementById("tsel").value = team; setMode("team"); document.getElementById("stats").scrollIntoView({behavior: "smooth"}); }
+async function initStats(){
+  const [cat, off, def] = await Promise.all([get("stats_catalog.json"), get("stats_off.json"), get("stats_def.json")]);
+  if (!cat || !off || !def) {
+    document.getElementById("board").innerHTML = `<div class="empty">Team stats appear after the next automatic run.</div>`;
+    document.getElementById("mode").style.display = "none"; return;
+  }
+  ST.cat = cat; ST.off = off; ST.def = def; ST.group = groups()[0];
+  buildRanks(); drawGroups();
+  const teams = off.map(r => r.team).sort();
+  document.getElementById("tsel").innerHTML = teams.map(t => `<option>${esc(t)}</option>`).join("");
+  document.getElementById("tsel").onchange = drawTeam;
+  document.getElementById("q").oninput = drawBoard;
+  document.querySelectorAll("#side button").forEach(b => b.onclick = () => {
+    ST.side = b.dataset.s; ST.sortKey = null;
+    document.querySelectorAll("#side button").forEach(x => x.classList.toggle("on", x === b)); drawBoard();
+  });
+  document.querySelectorAll("#mode button").forEach(b => b.onclick = () => setMode(b.dataset.m));
+  drawBoard();
+}
 (async () => {
   const [meta, off, def, slate] = await Promise.all([get("meta.json"), get("offense.json"), get("defense.json"), get("slate.json")]);
   document.getElementById("meta").textContent = meta
     ? `${meta.season} season · data through week ${meta.through_week} · ${meta.teams} FBS teams · updated ${meta.updated}`
     : "Data hasn't been generated yet. It appears after the first automatic run.";
-  DATA.off = off || []; DATA.def = def || [];
   drawSlate(slate, meta);
-  drawRank();
-  document.getElementById("q").oninput = drawRank;
-  document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
-    document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
-    tab = b.dataset.t; sortKey = "adj_ppa_rank"; sortAsc = true; drawRank();
-  });
+  initStats();
 })();
 </script>
 </body>
