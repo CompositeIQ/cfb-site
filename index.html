@@ -1,11 +1,153 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-  <title>2026 College Football Games</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Composite · College Football</title>
+<style>
+  :root{--bg:#f6f5f1;--panel:#fff;--ink:#14181b;--muted:#5d686d;--line:#dcdfdc;--accent:#0f5c4c;--good:#12704f;--bad:#a2362c}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  header{background:var(--ink);color:#fff;padding:18px 20px}
+  header h1{margin:0;font-size:22px;letter-spacing:.02em}
+  header .sub{color:#b8c1c4;font-size:13px;margin-top:4px}
+  main{max-width:1100px;margin:0 auto;padding:18px 16px 60px}
+  h2{font-size:18px;margin:28px 0 10px}
+  .note{color:var(--muted);font-size:13px;margin:0 0 12px}
+  .tabs{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+  .tabs button{border:1px solid var(--line);background:var(--panel);padding:7px 14px;border-radius:999px;cursor:pointer;font:inherit;font-size:14px}
+  .tabs button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  input[type=search]{width:100%;max-width:320px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;font:inherit;margin-bottom:10px}
+  .wrap{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+  table{border-collapse:collapse;width:100%;font-size:14px}
+  th,td{padding:8px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+  th:first-child,td:first-child,th:nth-child(2),td:nth-child(2){text-align:left}
+  th{background:#eef0ed;font-size:12px;text-transform:uppercase;letter-spacing:.04em;cursor:pointer;position:sticky;top:0}
+  tr:last-child td{border-bottom:0}
+  .rk{color:var(--muted);font-size:12px;margin-left:4px}
+  .games{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px}
+  .game{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+  .game h3{margin:0 0 2px;font-size:16px}
+  .game .line{color:var(--muted);font-size:13px;margin-bottom:8px}
+  .game h4{margin:10px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+  .game table{font-size:13px}
+  .game th{position:static;cursor:default}
+  .game th,.game td{padding:6px 6px}
+  .gt{overflow-x:auto}
+  .edge-o{color:var(--good);font-weight:600}
+  .edge-d{color:var(--bad);font-weight:600}
+  .dl a{color:var(--accent);margin-right:14px}
+  .empty{color:var(--muted);padding:14px;background:var(--panel);border:1px dashed var(--line);border-radius:10px}
+</style>
 </head>
 <body>
-  <h1>2026 College Football Games</h1>
-  <p>Download the full game list: <a href="cfb_games_2026.csv">cfb_games_2026.csv</a></p>
-    <p>Download the team stats: <a href="team_stats_2026.csv">team_stats_2026.csv</a></p>
+<header>
+  <h1>The Composite · College Football</h1>
+  <div class="sub" id="meta">Loading…</div>
+</header>
+<main>
+  <h2 id="slate-h">This week's games</h2>
+  <p class="note">Opponent-adjusted, garbage time removed. Rank #1 is best on both offense and defense. "Edge" marks a side that is 15+ spots better.</p>
+  <div id="slate" class="games"></div>
+
+  <h2>Team rankings</h2>
+  <div class="tabs"><button data-t="off" class="on">Offense</button><button data-t="def">Defense</button></div>
+  <input type="search" id="q" placeholder="Search teams…">
+  <div class="wrap"><table id="rank"></table></div>
+
+  <h2>Downloads</h2>
+  <p class="dl"><a href="team_stats_2026.csv" download>Team stats 2026 (CSV)</a><a href="cfb_games_2026.csv" download>Games 2026 (CSV)</a></p>
+</main>
+
+<script>
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const num = (v, d=3) => (v === null || v === undefined || isNaN(v)) ? "–" : Number(v).toFixed(d);
+const pct = v => (v === null || v === undefined || isNaN(v)) ? "–" : (v*100).toFixed(1) + "%";
+const get = f => fetch("data/" + f + "?v=" + Date.now()).then(r => r.ok ? r.json() : null).catch(() => null);
+
+const COLS = {
+  off: [
+    ["team","Team",null],
+    ["adj_ppa","Adj PPA",v=>num(v),"adj_ppa_rank"],
+    ["adj_success","Success",pct,"adj_success_rank"],
+    ["adj_explosive","Explosive",pct,"adj_explosive_rank"],
+    ["third_down_conv","3rd down",pct,"third_down_conv_rank"],
+    ["rz_td_rate","Red zone TD",pct,"rz_td_rate_rank"],
+    ["plays_pg","Plays/g",v=>num(v,1),"pace_rank"]
+  ],
+  def: [
+    ["team","Team",null],
+    ["adj_ppa","Adj PPA allowed",v=>num(v),"adj_ppa_rank"],
+    ["adj_success","Success allowed",pct,"adj_success_rank"],
+    ["adj_explosive","Explosive allowed",pct,"adj_explosive_rank"],
+    ["third_down_conv","3rd down allowed",pct,"third_down_conv_rank"],
+    ["rz_td_rate","Red zone TD allowed",pct,"rz_td_rate_rank"],
+    ["rush_d_rank","Run D rank",v=>v ?? "–"],
+    ["pass_d_rank","Pass D rank",v=>v ?? "–"]
+  ]
+};
+let DATA = {off: [], def: []}, tab = "off", sortKey = "adj_ppa_rank", sortAsc = true;
+
+function drawRank(){
+  const cols = COLS[tab], q = document.getElementById("q").value.toLowerCase();
+  let rows = DATA[tab].filter(r => r.team.toLowerCase().includes(q));
+  rows.sort((a,b) => {
+    const x = a[sortKey], y = b[sortKey];
+    if (x == null) return 1; if (y == null) return -1;
+    return (typeof x === "string" ? x.localeCompare(y) : x - y) * (sortAsc ? 1 : -1);
+  });
+  let h = "<thead><tr><th data-k='adj_ppa_rank'>#</th>" +
+    cols.map(c => `<th data-k="${c[3] || c[0]}">${esc(c[1])}</th>`).join("") + "</tr></thead><tbody>";
+  h += rows.map(r => "<tr><td>" + (r.adj_ppa_rank ?? "") + "</td>" + cols.map(c => {
+    if (!c[2]) return `<td>${esc(r[c[0]])}</td>`;
+    const rk = c[3] && r[c[3]] != null ? `<span class="rk">#${r[c[3]]}</span>` : "";
+    return `<td>${c[2](r[c[0]])}${rk}</td>`;
+  }).join("") + "</tr>").join("") + "</tbody>";
+  const t = document.getElementById("rank"); t.innerHTML = h;
+  t.querySelectorAll("th").forEach(th => th.onclick = () => {
+    const k = th.dataset.k;
+    if (k === sortKey) sortAsc = !sortAsc; else { sortKey = k; sortAsc = !k.endsWith("_rank") ? (k === "team") : true; }
+    drawRank();
+  });
+}
+
+function sideTable(rows){
+  if (!rows || !rows.length || rows[0].note) return `<div class="note">${esc(rows && rows[0] ? rows[0].note : "No data")}</div>`;
+  return "<table><thead><tr><th>Stat</th><th>Off</th><th>#</th><th>Def</th><th>#</th><th>Edge</th></tr></thead><tbody>" +
+    rows.map(r => {
+      const cls = r.edge === "Even" ? "" : (r.edge.endsWith(" O") ? "edge-o" : "edge-d");
+      return `<tr><td>${esc(r.stat)}</td><td>${num(r.offense)}</td><td>${r.off_rank ?? "–"}</td><td>${num(r.defense)}</td><td>${r.def_rank ?? "–"}</td><td class="${cls}">${esc(r.edge)}</td></tr>`;
+    }).join("") + "</tbody></table>";
+}
+
+function drawSlate(slate, meta){
+  const el = document.getElementById("slate");
+  if (meta) document.getElementById("slate-h").textContent = `Week ${meta.slate_week} games`;
+  if (!slate || !slate.length) { el.innerHTML = `<div class="empty">No lined FBS games found for the upcoming week yet. This fills in automatically once sportsbooks post lines.</div>`; return; }
+  el.innerHTML = slate.map(g => {
+    const when = g.start ? new Date(g.start).toLocaleString([], {weekday:"short", month:"short", day:"numeric", hour:"numeric", minute:"2-digit"}) : "";
+    const line = [g.spread, g.total != null ? "O/U " + g.total : null, g.provider].filter(Boolean).map(esc).join(" · ");
+    return `<div class="game"><h3>${esc(g.away)} at ${esc(g.home)}</h3>
+      <div class="line">${esc(when)}${when && line ? " · " : ""}${line}</div>
+      <h4>${esc(g.away)} offense vs ${esc(g.home)} defense</h4><div class="gt">${sideTable(g.away_off)}</div>
+      <h4>${esc(g.home)} offense vs ${esc(g.away)} defense</h4><div class="gt">${sideTable(g.home_off)}</div></div>`;
+  }).join("");
+}
+
+(async () => {
+  const [meta, off, def, slate] = await Promise.all([get("meta.json"), get("offense.json"), get("defense.json"), get("slate.json")]);
+  document.getElementById("meta").textContent = meta
+    ? `${meta.season} season · data through week ${meta.through_week} · ${meta.teams} FBS teams · updated ${meta.updated}`
+    : "Data hasn't been generated yet. It appears after the first automatic run.";
+  DATA.off = off || []; DATA.def = def || [];
+  drawSlate(slate, meta);
+  drawRank();
+  document.getElementById("q").oninput = drawRank;
+  document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
+    document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
+    tab = b.dataset.t; sortKey = "adj_ppa_rank"; sortAsc = true; drawRank();
+  });
+})();
+</script>
 </body>
 </html>
