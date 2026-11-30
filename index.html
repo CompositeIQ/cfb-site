@@ -32,7 +32,9 @@
   .game h4{margin:10px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
   .game table{font-size:13px}
   .game th{position:static;cursor:default}
-  .game th,.game td{padding:6px 6px}
+  .game th,.game td{padding:6px 5px}
+  .game table{table-layout:auto}
+  .game td:last-child,.game th:last-child{text-align:center}
   .gt{overflow-x:auto}
   .edge-o{color:var(--good);font-weight:600}
   .edge-d{color:var(--bad);font-weight:600}
@@ -47,7 +49,7 @@
 </header>
 <main>
   <h2 id="slate-h">This week's games</h2>
-  <p class="note">Opponent-adjusted, garbage time removed. Rank #1 is best on both offense and defense. "Edge" marks a side that is 15+ spots better.</p>
+  <p class="note">Opponent-adjusted, garbage time removed. Rank #1 is best on both offense and defense. Edge: <b class="edge-o">Off</b> = offense is 15+ spots better, <b class="edge-d">Def</b> = defense is 15+ spots better.</p>
   <div id="slate" class="games"></div>
 
   <h2>Team rankings</h2>
@@ -115,8 +117,12 @@ function sideTable(rows){
   if (!rows || !rows.length || rows[0].note) return `<div class="note">${esc(rows && rows[0] ? rows[0].note : "No data")}</div>`;
   return "<table><thead><tr><th>Stat</th><th>Off</th><th>#</th><th>Def</th><th>#</th><th>Edge</th></tr></thead><tbody>" +
     rows.map(r => {
-      const cls = r.edge === "Even" ? "" : (r.edge.endsWith(" O") ? "edge-o" : "edge-d");
-      return `<tr><td>${esc(r.stat)}</td><td>${num(r.offense)}</td><td>${r.off_rank ?? "–"}</td><td>${num(r.defense)}</td><td>${r.def_rank ?? "–"}</td><td class="${cls}">${esc(r.edge)}</td></tr>`;
+      const e = String(r.edge || "Even");
+      const isO = e.endsWith(" O"), isD = e.endsWith(" D");
+      const cls = isO ? "edge-o" : (isD ? "edge-d" : "");
+      const lab = isO ? "Off" : (isD ? "Def" : "Even");
+      const f = r.stat === "Adj PPA" ? (v => num(v)) : pct;
+      return `<tr><td>${esc(r.stat)}</td><td>${f(r.offense)}</td><td>${r.off_rank ?? "–"}</td><td>${f(r.defense)}</td><td>${r.def_rank ?? "–"}</td><td class="${cls}">${lab}</td></tr>`;
     }).join("") + "</tbody></table>";
 }
 
