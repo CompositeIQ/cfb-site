@@ -49,6 +49,18 @@
   .wu .ov{font-weight:600}
   .wu p.sub{padding-left:10px;border-left:3px solid var(--line);color:#333}
   details{margin-top:10px}
+  .pj{background:#eef4f1;border:1px solid #cfe0d8;border-radius:8px;padding:10px;margin:8px 0}
+  .pjs{display:flex;gap:14px;flex-wrap:wrap;font-size:15px}
+  .pjs b{font-size:18px}
+  .pjt{color:var(--muted)}
+  .pjm{margin:6px 0 0;font-size:13px}
+  .pj details{margin-top:6px}
+  .ev p{font-size:13px;color:#333;margin:6px 0}
+  .rec{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-bottom:12px}
+  .rec div{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px}
+  .rec b{display:block;font-size:22px}
+  .rec span{color:var(--muted);font-size:12px}
+  td.W{color:var(--good);font-weight:700} td.L{color:var(--bad);font-weight:700}
   .wu p.ctx{font-size:13px;color:var(--muted)}
   summary{cursor:pointer;color:var(--accent);font-weight:600;font-size:14px}
   .auto{color:var(--muted);font-size:11px;margin-bottom:6px}
@@ -66,6 +78,10 @@
   <h2 id="slate-h">This week's games</h2>
   <p class="note">Opponent-adjusted, garbage time removed. Rank #1 is best on both offense and defense. Edge: <b class="edge-o">Off</b> = offense is 15+ spots better, <b class="edge-d">Def</b> = defense is 15+ spots better.</p>
   <div id="slate" class="games"></div>
+
+  <h2 id="tracker">Projection tracker</h2>
+  <p class="note">Every projection is saved before kickoff and graded automatically from the final score. Nothing is edited after the fact. The model is new, so treat it as unproven until this record has a few weeks behind it.</p>
+  <div id="trk"></div>
 
   <h2 id="stats">Team stats</h2>
   <p class="note">Every FBS team, offense and defense. #1 is always the best (fewest allowed on defense). Raw stats count every snap; the Adjusted group is opponent-adjusted with garbage time removed. Click a column to sort, or a team to open its profile.</p>
@@ -161,6 +177,9 @@ function drawSlate(slate, meta){
     const line = [g.spread, g.total != null ? "O/U " + g.total : null, g.provider].filter(Boolean).map(esc).join(" · ");
     return `<div class="game"><h3>${esc(g.away)} at ${esc(g.home)}</h3>
       <div class="line">${esc(when)}${when && line ? " · " : ""}${line}</div>
+      ${g.projection && g.projection.text ? `<div class="pj"><div class="pjs"><span>${esc(g.away)} <b>${num(g.projection.away_pts,1)}</b></span><span>${esc(g.home)} <b>${num(g.projection.home_pts,1)}</b></span><span class="pjt">Total ${num(g.projection.total,1)}</span></div>
+        ${g.projection.market ? `<p class="pjm">${esc(g.projection.market)}</p>` : ""}
+        <details class="ev"><summary>How this projection was built</summary><p>${esc(g.projection.text)}</p><p>${esc(g.projection.evidence)}</p></details></div>` : ""}
       ${g.writeup ? `<div class="wu">${["away","away_run","away_pass","away_havoc","home","home_run","home_pass","home_havoc","kicking","weather"].map(k => g.writeup[k] ? `<p class="${k.includes("_") ? "sub" : (k === "kicking" || k === "weather" ? "ctx" : "")}">${esc(g.writeup[k])}</p>` : "").join("")}${g.writeup.overall ? `<p class="ov">${esc(g.writeup.overall)}</p>` : ""}</div><div class="auto">Auto-generated from the numbers below.</div>` : ""}
       <h4>${esc(g.away)} offense vs ${esc(g.home)} defense</h4><div class="gt">${sideTable(g.away_off)}</div>
       <h4>${esc(g.home)} offense vs ${esc(g.away)} defense</h4><div class="gt">${sideTable(g.home_off)}</div>
@@ -255,12 +274,29 @@ async function initStats(){
   document.querySelectorAll("#mode button").forEach(b => b.onclick = () => setMode(b.dataset.m));
   drawBoard();
 }
+
+// ---------------- Tracker ----------------
+async function initTracker(){
+  const t = await get("tracker.json"), el = document.getElementById("trk");
+  if (!t) { el.innerHTML = `<div class="empty">The tracker starts with the next automatic run.</div>`; return; }
+  let h = `<div class="rec"><div><b>${esc(t.ats_all)}</b><span>Against the spread (all)</span></div>
+    <div><b>${esc(t.ats_3plus)}</b><span>ATS, model 3+ pts off the line</span></div>
+    <div><b>${esc(t.tot_all)}</b><span>Totals (all)</span></div>
+    <div><b>${esc(t.tot_4plus)}</b><span>Totals, model 4+ pts off</span></div>
+    <div><b>${t.logged}</b><span>Projections logged · ${t.graded} graded</span></div></div>`;
+  const g = Array.isArray(t.games) ? t.games : [];
+  if (!g.length) h += `<div class="empty">No graded games yet. Projections logged this week get graded after the final scores come in.</div>`;
+  else h += `<div class="wrap"><table><thead><tr><th>Game</th><th>Proj</th><th>Final</th><th>Line</th><th>ATS pick</th><th></th><th>Total pick</th><th></th></tr></thead><tbody>` +
+    g.map(r => `<tr><td>${esc(r.away)} at ${esc(r.home)}</td><td>${num(r.proj_away,1)}–${num(r.proj_home,1)}</td><td>${r.away_points}–${r.home_points}</td><td>${esc(r.home)} ${r.spread > 0 ? "+" : ""}${r.spread} · ${r.total_line ?? "–"}</td><td>${esc(r.ats_pick)}</td><td class="${r.ats}">${r.ats}</td><td>${esc(r.tot_pick)}</td><td class="${r.tot}">${r.tot ?? "–"}</td></tr>`).join("") + `</tbody></table></div>`;
+  el.innerHTML = h;
+}
 (async () => {
   const [meta, off, def, slate] = await Promise.all([get("meta.json"), get("offense.json"), get("defense.json"), get("slate.json")]);
   document.getElementById("meta").textContent = meta
     ? `${meta.season} season · data through week ${meta.through_week} · ${meta.teams} FBS teams · updated ${meta.updated}`
     : "Data hasn't been generated yet. It appears after the first automatic run.";
   drawSlate(slate, meta);
+  initTracker();
   initStats();
 })();
 </script>
