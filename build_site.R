@@ -589,6 +589,20 @@ tracker <- list(
                    away_points, home_points, ats_pick, ats, sp_edge, tot_pick, tot, tot_edge)) else list())
 wj(tracker, "tracker.json")
 
+# ---- Team logos and colors (one CFBD call) ----
+ti <- safe(cfbd_team_info(year = m$year))
+if (is.data.frame(ti) && "school" %in% names(ti)) {
+  logo_col <- intersect(c("logo", "logos", "logo_1"), names(ti))[1]
+  teams_out <- ti %>% filter(school %in% fbs) %>%
+    transmute(team = school,
+              abbr = if ("abbreviation" %in% names(ti)) abbreviation else NA_character_,
+              color = if ("color" %in% names(ti)) color else NA_character_,
+              alt_color = if ("alt_color" %in% names(ti)) alt_color else NA_character_,
+              logo = if (!is.na(logo_col)) as.character(.data[[logo_col]]) else NA_character_)
+  teams_out$logo <- sub("^c\\(\"|\".*$", "", teams_out$logo)
+  wj(teams_out, "teams.json")
+}
+
 wj(list(updated      = format(Sys.time(), "%b %d, %Y %I:%M %p ET", tz = "America/New_York"),
         season       = m$year,
         through_week = week_now,
