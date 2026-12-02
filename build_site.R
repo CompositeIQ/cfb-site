@@ -320,8 +320,141 @@ side_table <- function(tc, other, adj_tbl, u_run, u_pass, adv_prefix, opp_tbl) {
     left_join(pick_raw(adv_prefix, adv_keys), by = "team") %>%
     left_join(sos, by = "team")
 }
-stats_off <- side_table("offense_play", "defense_play", m$off_adj, run_u$off, pass_u$off, "off_", m$def_adj)
-stats_def <- side_table("defense_play", "offense_play", m$def_adj, run_u$def, pass_u$def, "def_", m$off_adj)
+
+# =====================================================================
+# Drive stalls: why offenses stall (run and pass) and what defenses force
+#  Series = a set of downs starting with a 1st down. It converts if the
+#  drive reaches another 1st down or scores; otherwise it stalled, and we
+#  tag the first cause found: turnover > negative play > behind schedule
+#  (failed 1st down -> 3rd & 7+) > short-yardage fail > 3rd/4th-down fail.
+#  Garbage time removed. Conversion rate is opponent-adjusted.
+# =====================================================================
+stall_off <- tibble(team = fbs); stall_def <- tibble(team = fbs); sr <- NULL; lg_stall <- list()
+if (is.data.frame(raw_plays) && all(c("down", "distance", "yards_gained", "drive_id") %in% names(raw_plays))) {
+  has_pn2 <- "play_number" %in% names(raw_plays)
+  pp <- raw_plays %>%
+    rename(any_of(c(offense_play = "offense", defense_play = "defense"))) %>%
+    mutate(pn = if (has_pn2) suppressWarnings(as.numeric(play_number)) else seq_len(n()),
+           down = suppressWarnings(as.numeric(down)),
+           distance = suppressWarnings(as.numeric(distance)),
+           yg = suppressWarnings(as.numeric(yards_gained)),
+           mg = abs(as.numeric(offense_score) - as.numeric(defense_score)),
+           garb = coalesce((period == 2 & mg > 38) | (period == 3 & mg > 28) | (period == 4 & mg > 22), FALSE)) %>%
+    filter(down %in% 1:4, grepl("Rush|Pass|Sack|Interception|Fumble", play_type),
+           !grepl("Kickoff|Punt|Field Goal", play_type)) %>%
+    mutate(rp = case_when(grepl("Rush", play_type) ~ "Run",
+                          grepl("Pass|Sack|Interception", play_type) ~ "Pass", TRUE ~ "Other"),
+           to = grepl("Interception|Fumble Recovery \\(Opponent\\)|Fumble Return Touchdown", play_type),
+           td = grepl("Passing Touchdown|Rushing Touchdown", play_type),
+           neg = !is.na(yg) & yg < 0 & !to) %>%
+    group_by(game_id, drive_id) %>% arrange(pn, .by_group = TRUE) %>%
+    mutate(series = cumsum(down == 1 | row_number() == 1), last_series = max(series)) %>%
+    ungroup()
+
+  sr <- pp %>%
+    group_by(game_id, drive_id, series, offense_play, defense_play) %>%
+    summarise(converted = any(td) | first(series) < first(last_series),
+              gb = any(garb),
+              first_rp = first(rp),
+              first_ok = if (any(down == 1)) yg[down == 1][1] >= 0.5 * distance[down == 1][1] else NA,
+              had_to = any(to), to_rp = if (any(to)) rp[to][1] else NA_character_,
+              had_neg = any(neg), neg_rp = if (any(neg)) rp[neg][1] else NA_character_,
+              third_dist = if (any(down == 3)) distance[down == 3][1] else NA_real_,
+              last_rp = last(rp), last_dist = last(distance),
+              .groups = "drop") %>%
+    filter(!gb) %>%
+    mutate(stall = !converted,
+           behind = stall & !had_to & !had_neg & first_ok %in% FALSE & !is.na(third_dist) & third_dist >= 7,
+           shortf = stall & !had_to & !had_neg & !behind & !is.na(last_dist) & last_dist <= 3,
+           latef  = stall & !had_to & !had_neg & !behind & !shortf,
+           stall_to_pass    = as.numeric(stall & had_to & to_rp %in% "Pass"),
+           stall_to_run     = as.numeric(stall & had_to & !(to_rp %in% "Pass")),
+           stall_neg_pass   = as.numeric(stall & !had_to & had_neg & neg_rp %in% "Pass"),
+           stall_neg_run    = as.numeric(stall & !had_to & had_neg & !(neg_rp %in% "Pass")),
+           stall_behind_pass = as.numeric(behind & first_rp %in% "Pass"),
+           stall_behind_run  = as.numeric(behind & !(first_rp %in% "Pass")),
+           stall_short      = as.numeric(shortf),
+           stall_late_pass  = as.numeric(latef & last_rp %in% "Pass"),
+           stall_late_run   = as.numeric(latef & !(last_rp %in% "Pass")),
+           conv = as.numeric(converted))
+
+  stall_keys <- c("stall_to_pass", "stall_to_run", "stall_neg_pass", "stall_neg_run",
+                  "stall_behind_pass", "stall_behind_run", "stall_short", "stall_late_pass", "stall_late_run")
+  raw_side <- function(tc) sr %>% group_by(team = .data[[tc]]) %>%
+    summarise(series_n = n(), series_conv = mean(conv),
+              across(all_of(stall_keys), mean), .groups = "drop")
+  adj_conv <- adjust(sr, "conv")
+
+  # play-level components
+  pc <- pp %>% filter(!garb)
+  comp <- function(tc) pc %>% group_by(team = .data[[tc]]) %>%
+    summarise(run_neg_rate = mean(neg[rp == "Run"]),
+              first_run_sr = mean((yg >= 0.5 * distance)[down == 1 & rp == "Run"], na.rm = TRUE),
+              first_pass_sr = mean((yg >= 0.5 * distance)[down == 1 & rp == "Pass"], na.rm = TRUE),
+              third_short_conv = mean((yg >= distance | td)[down == 3 & distance <= 3], na.rm = TRUE),
+              third_med_conv = mean((yg >= distance | td)[down == 3 & distance >= 4 & distance <= 6], na.rm = TRUE),
+              third_long_conv = mean((yg >= distance | td)[down == 3 & distance >= 7], na.rm = TRUE),
+              .groups = "drop")
+  stall_off <- tibble(team = fbs) %>% left_join(raw_side("offense_play"), by = "team") %>%
+    left_join(adj_conv$off %>% rename(adj_series_conv = o), by = "team") %>%
+    left_join(comp("offense_play"), by = "team")
+  stall_def <- tibble(team = fbs) %>% left_join(raw_side("defense_play"), by = "team") %>%
+    left_join(adj_conv$def %>% rename(adj_series_conv = d), by = "team") %>%
+    left_join(comp("defense_play"), by = "team")
+  lg_stall <- as.list(colMeans(sr[, c("conv", stall_keys)]))
+}
+
+STALL_LBL <- c(adj_series_conv = "Series conversion (adj)",
+               stall_neg_run = "Stall: run stuffed for loss", stall_neg_pass = "Stall: sack / negative pass",
+               stall_behind_run = "Stall: failed 1st-down run", stall_behind_pass = "Stall: failed 1st-down pass",
+               stall_short = "Stall: short-yardage fail",
+               stall_late_run = "Stall: 3rd/4th-down run fail", stall_late_pass = "Stall: 3rd/4th-down pass fail",
+               stall_to_run = "Stall: run turnover", stall_to_pass = "Stall: pass turnover")
+sustain_rows <- function(o, d) {
+  if (!"adj_series_conv" %in% names(stall_off)) return(data.frame(note = "Stall data not available"))
+  keys <- names(STALL_LBL)
+  out <- lapply(keys, function(k) {
+    hi_off <- k == "adj_series_conv"
+    ro <- rank(if (hi_off) -stall_off[[k]] else stall_off[[k]], na.last = "keep", ties.method = "min")
+    rd <- rank(if (hi_off) stall_def[[k]] else -stall_def[[k]], na.last = "keep", ties.method = "min")
+    io <- match(o, stall_off$team); id <- match(d, stall_def$team)
+    if (is.na(io) || is.na(id)) return(NULL)
+    data.frame(stat = STALL_LBL[[k]], key = k, offense = stall_off[[k]][io], off_rank = ro[io],
+               defense = stall_def[[k]][id], def_rank = rd[id], stringsAsFactors = FALSE)
+  })
+  x <- do.call(rbind, out)
+  if (is.null(x)) return(data.frame(note = "Stall data not available"))
+  x$edge <- ifelse(x$off_rank < x$def_rank - 15, paste(o, "O"), ifelse(x$def_rank < x$off_rank - 15, paste(d, "D"), "Even"))
+  x
+}
+sustain_text <- function(rows, o, d) {
+  if (!"key" %in% names(rows) || !length(lg_stall)) return("")
+  g <- function(k, col) rows[[col]][rows$key == k]
+  oc <- g("adj_series_conv", "offense"); dc <- g("adj_series_conv", "defense"); lg <- lg_stall$conv
+  if (!length(oc) || is.na(oc) || is.na(dc)) return("")
+  pr <- min(0.98, max(0.2, oc + dc - lg))
+  call <- if (pr >= lg + 0.03) "should move the ball" else if (pr <= lg - 0.03) "is likely to stall" else "projects about average at sustaining drives"
+  out <- sprintf("Moving the ball: %s's offense converts %.0f%% of its series (adjusted, #%d), and %s's defense allows %.0f%% (#%d). Projected against this defense: %.0f%% (FBS average %.0f%%), so %s %s.",
+                 o, 100 * oc, as.integer(g("adj_series_conv", "off_rank")), d, 100 * dc,
+                 as.integer(g("adj_series_conv", "def_rank")), 100 * pr, 100 * lg, o, call)
+  ks <- setdiff(rows$key, "adj_series_conv")
+  proj <- sapply(ks, function(k) max(0, g(k, "offense") + g(k, "defense") - lg_stall[[k]]))
+  diff <- sapply(ks, function(k) proj[[k]] - lg_stall[[k]])
+  top <- names(sort(diff[diff > 0.005], decreasing = TRUE))[seq_len(min(2, sum(diff > 0.005)))]
+  if (length(top)) {
+    out <- paste(out, sprintf("Biggest stall risks: %s.", oxford(sprintf("%s (projected %.1f%% of series vs %.1f%% FBS average)",
+      tolower(sub("^Stall: ", "", STALL_LBL[top])), 100 * proj[top], 100 * unlist(lg_stall[top])))))
+  } else out <- paste(out, "No stall type projects above the FBS average.")
+  run_k <- grep("_run$", ks, value = TRUE); pass_k <- grep("_pass$", ks, value = TRUE)
+  out <- paste(out, sprintf("Run-game stalls project at %.1f%% of series and passing-game stalls at %.1f%%.",
+                            100 * sum(proj[run_k]), 100 * sum(proj[pass_k])))
+  out
+}
+
+stats_off <- side_table("offense_play", "defense_play", m$off_adj, run_u$off, pass_u$off, "off_", m$def_adj) %>%
+  left_join(stall_off %>% select(-any_of("series_n")), by = "team")
+stats_def <- side_table("defense_play", "offense_play", m$def_adj, run_u$def, pass_u$def, "def_", m$off_adj) %>%
+  left_join(stall_def %>% select(-any_of("series_n")), by = "team")
 
 # Catalog: label, group, format and which direction is good (for the offense side)
 cat_rows <- list(
@@ -368,6 +501,15 @@ cat_rows <- list(
   c("power_success","Power Success %","Trenches","pct","high"), c("second_lvl_yds","2nd-Level Yards/Rush","Trenches","num2","high"),
   c("open_field_yds","Open-Field Yards/Rush","Trenches","num2","high"), c("havoc_total","Havoc %","Trenches","pct","low"),
   c("havoc_front_seven","Front-Seven Havoc %","Trenches","pct","low"), c("havoc_db","DB Havoc %","Trenches","pct","low"),
+  c("adj_series_conv","Series Conversion % (adj)","Sustain","pct","high"), c("series_conv","Series Conversion %","Sustain","pct","high"),
+  c("stall_neg_run","Stalls: Run Stuffed for Loss","Sustain","pct","low"), c("stall_neg_pass","Stalls: Sack / Negative Pass","Sustain","pct","low"),
+  c("stall_behind_run","Stalls: Failed 1st-Down Run","Sustain","pct","low"), c("stall_behind_pass","Stalls: Failed 1st-Down Pass","Sustain","pct","low"),
+  c("stall_short","Stalls: Short-Yardage Fail","Sustain","pct","low"),
+  c("stall_late_run","Stalls: 3rd/4th-Down Run Fail","Sustain","pct","low"), c("stall_late_pass","Stalls: 3rd/4th-Down Pass Fail","Sustain","pct","low"),
+  c("stall_to_run","Stalls: Run Turnover","Sustain","pct","low"), c("stall_to_pass","Stalls: Pass Turnover","Sustain","pct","low"),
+  c("run_neg_rate","Runs for Loss %","Sustain","pct","low"), c("first_run_sr","1st-Down Run SR%","Sustain","pct","high"),
+  c("first_pass_sr","1st-Down Pass SR%","Sustain","pct","high"), c("third_short_conv","3rd & Short Conv % (1-3)","Sustain","pct","high"),
+  c("third_med_conv","3rd & Medium Conv % (4-6)","Sustain","pct","high"), c("third_long_conv","3rd & Long Conv % (7+)","Sustain","pct","high"),
   c("sos","Strength Faced (#1 = toughest)","Schedule","epa","low")
 )
 catalog <- do.call(rbind, lapply(cat_rows, function(r)
@@ -481,6 +623,161 @@ project_game <- function(a, h, gid, spread, ou) {
        text = txt, evidence = ev, market = mkt)
 }
 
+# =====================================================================
+# Team trends: what opponents a team struggles against, and what breaks
+# down in its bad games. Current season only.
+#  - Each game is graded vs EXPECTATION (team rating + opponent rating),
+#    so "played a better team" is removed; what's left is the pattern.
+#  - Opponent traits are correlated with that over/under-performance.
+#  - Small samples (~10-12 games): shown as patterns, not proof.
+# =====================================================================
+DEF_TRAITS <- list(  # key, sign (+1 = higher value is a tougher defense), phrase, opposite phrase
+  list("adj_rush_epa", -1, "stop the run", "are soft against the run"),
+  list("adj_pass_epa", -1, "defend the pass well", "are weak against the pass"),
+  list("havoc_total", 1, "create a lot of havoc", "create little havoc"),
+  list("stuff_rate", 1, "stuff runs at the line", "rarely stuff runs"),
+  list("sack_rate", 1, "get sacks", "rarely get sacks"),
+  list("explosive", -1, "limit explosive plays", "give up explosive plays"),
+  list("adj_series_conv", -1, "get off the field", "let offenses sustain drives"),
+  list("third_long_conv", -1, "stop 3rd and long", "allow 3rd-and-long conversions"),
+  list("line_yds", -1, "win at the line of scrimmage", "lose at the line of scrimmage"))
+OFF_TRAITS <- list(  # +1 = higher value is a tougher offense to face
+  list("adj_rush_epa", 1, "run the ball well", "struggle to run"),
+  list("adj_pass_epa", 1, "pass efficiently", "pass poorly"),
+  list("explosive", 1, "hit explosive plays", "rarely hit big plays"),
+  list("adj_series_conv", 1, "sustain drives", "stall often"),
+  list("pass_rate", 1, "throw a lot", "run a lot"),
+  list("sack_rate", -1, "protect the quarterback", "give up sacks"),
+  list("havoc_total", -1, "avoid negative plays", "allow lots of negative plays"),
+  list("plays_pg", 1, "play fast", "play slow"))
+trait_z <- function(tbl, traits) {
+  out <- tibble(team = tbl$team)
+  for (t in traits) {
+    k <- t[[1]]
+    if (!k %in% names(tbl)) next
+    v <- as.numeric(tbl[[k]]); z <- (v - mean(v, na.rm = TRUE)) / sd(v, na.rm = TRUE)
+    out[[paste0("z_", k)]] <- t[[2]] * z
+  }
+  out
+}
+TZ_DEF <- trait_z(stats_def %>% filter(team %in% fbs), DEF_TRAITS)
+TZ_OFF <- trait_z(stats_off %>% filter(team %in% fbs), OFF_TRAITS)
+
+gperf <- m$gt %>%
+  mutate(game_id = as.character(game_id)) %>%
+  group_by(game_id, offense_play, defense_play) %>%
+  summarise(plays = n(), epa = mean(ppa, na.rm = TRUE), sr = mean(success, na.rm = TRUE),
+            expl = mean(explosive, na.rm = TRUE),
+            run_sr = mean(success[run_or_pass == "Run"], na.rm = TRUE),
+            pass_sr = mean(success[run_or_pass == "Pass"], na.rm = TRUE),
+            pass_rate = mean(run_or_pass == "Pass"),
+            sack = mean(grepl("Sack", play_type)[run_or_pass == "Pass"]),
+            stuff = mean((yards_gained <= 0)[run_or_pass == "Run"], na.rm = TRUE),
+            tos = sum(grepl("Interception|Fumble Recovery \\(Opponent\\)|Fumble Return Touchdown", play_type)),
+            third_dist = mean(distance[down == 3], na.rm = TRUE),
+            .groups = "drop") %>%
+  filter(plays >= 25, offense_play %in% fbs, defense_play %in% fbs)
+if (!is.null(sr)) {
+  gperf <- gperf %>% left_join(
+    sr %>% mutate(game_id = as.character(game_id)) %>%
+      group_by(game_id, offense_play) %>% summarise(conv = mean(conv), .groups = "drop"),
+    by = c("game_id", "offense_play"))
+}
+lg_epa <- mean(m$gt$ppa, na.rm = TRUE)
+oadj <- setNames(m$off_adj$adj_ppa, m$off_adj$team); dadj <- setNames(m$def_adj$adj_ppa, m$def_adj$team)
+gperf <- gperf %>%
+  mutate(expected = oadj[offense_play] + dadj[defense_play] - lg_epa,
+         resid = epa - expected) %>%
+  left_join(glog %>% select(game_id, offense_play = team, pts), by = c("game_id", "offense_play"))
+
+MARKERS <- list(c("conv", "series conversion", "pct"), c("sr", "success rate", "pct"),
+                c("run_sr", "run success rate", "pct"), c("pass_sr", "pass success rate", "pct"),
+                c("sack", "sack rate", "pct"), c("stuff", "runs stuffed at or behind the line", "pct"),
+                c("expl", "explosive-play rate", "pct"), c("tos", "turnovers per game", "num"),
+                c("third_dist", "average 3rd-down distance", "num"), c("pass_rate", "pass rate", "pct"))
+mk_sd <- sapply(MARKERS, function(x) if (x[1] %in% names(gperf)) sd(gperf[[x[1]]], na.rm = TRUE) else NA)
+fmt_m <- function(v, f) if (is.na(v)) "n/a" else if (f == "pct") sprintf("%.0f%%", 100 * v) else sprintf("%.1f", v)
+
+team_trend <- function(t, side) {
+  if (side == "off") { g <- gperf %>% filter(offense_play == t) %>% mutate(opp = defense_play, y = resid); TZ <- TZ_DEF; TR <- DEF_TRAITS }
+  else { g <- gperf %>% filter(defense_play == t) %>% mutate(opp = offense_play, y = -resid); TZ <- TZ_OFF; TR <- OFF_TRAITS }
+  g <- g %>% filter(!is.na(y))
+  if (nrow(g) < 5) return(NULL)
+  g <- g %>% left_join(TZ, by = c("opp" = "team"))
+  traits <- do.call(rbind, lapply(TR, function(tr) {
+    k <- tr[[1]]; zk <- paste0("z_", k)
+    if (!zk %in% names(g)) return(NULL)
+    ok <- !is.na(g[[zk]]) & !is.na(g$y)
+    if (sum(ok) < 6 || sd(g[[zk]][ok]) == 0) return(NULL)
+    r <- suppressWarnings(cor(g[[zk]][ok], g$y[ok]))
+    slope <- unname(coef(lm(g$y[ok] ~ g[[zk]][ok]))[2])
+    data.frame(key = k, r = r, slope = slope, n = sum(ok),
+               phrase = if (r < 0) tr[[3]] else tr[[4]], stringsAsFactors = FALSE)
+  }))
+  sig <- if (is.null(traits)) NULL else traits[abs(traits$r) >= 0.45, , drop = FALSE]
+  if (!is.null(sig) && nrow(sig)) sig <- sig[order(-abs(sig$r)), , drop = FALSE]
+  better <- g %>% filter(y > 0); worse <- g %>% filter(y <= 0)
+  markers <- NULL
+  if (nrow(better) >= 2 && nrow(worse) >= 2) {
+    markers <- do.call(rbind, lapply(seq_along(MARKERS), function(i) {
+      k <- MARKERS[[i]][1]; if (!k %in% names(g)) return(NULL)
+      b <- mean(better[[k]], na.rm = TRUE); w <- mean(worse[[k]], na.rm = TRUE)
+      if (!is.finite(b) || !is.finite(w) || !is.finite(mk_sd[i]) || mk_sd[i] == 0) return(NULL)
+      data.frame(key = k, label = MARKERS[[i]][2], fmt = MARKERS[[i]][3], better = b, worse = w,
+                 d = abs(w - b) / mk_sd[i], stringsAsFactors = FALSE)
+    }))
+    if (!is.null(markers)) markers <- head(markers[order(-markers$d), ], 3)
+  }
+  list(g = g, traits = traits, sig = sig, markers = markers)
+}
+game_list <- function(g, n = 3, top = TRUE) {
+  g <- g[order(if (top) -g$y else g$y), ][seq_len(min(n, nrow(g))), ]
+  paste(sprintf("%s (%s pts, %+.2f EPA/play vs expected)", g$opp,
+                ifelse(is.na(g$pts), "?", as.character(as.integer(g$pts))), g$y), collapse = ", ")
+}
+trend_text <- function(t, side, opp = NULL) {
+  tr <- team_trend(t, side)
+  if (is.null(tr)) return("")
+  unit <- if (side == "off") "offense" else "defense"
+  vs <- if (side == "off") "defenses" else "offenses"
+  out <- sprintf("%s's %s (%d FBS games, graded against what the ratings expected). Best games: %s. Worst games: %s.",
+                 t, unit, nrow(tr$g), game_list(tr$g, top = TRUE), game_list(tr$g, top = FALSE))
+  if (!is.null(tr$sig) && nrow(tr$sig)) {
+    out <- paste(out, sprintf("It has played worst against %s that %s.", vs,
+      oxford(sprintf("%s (r = %.2f)", tr$sig$phrase, -abs(tr$sig$r)))))
+  } else out <- paste(out, sprintf("No single trait of opposing %s separates its good and bad games clearly yet.", vs))
+  if (!is.null(tr$markers) && nrow(tr$markers)) {
+    who <- if (side == "off") "" else " opponents'"
+    out <- paste(out, sprintf("In its worse games,%s %s.", who, oxford(sprintf("%s was %s vs %s in its better games",
+      tr$markers$label, mapply(fmt_m, tr$markers$worse, tr$markers$fmt), mapply(fmt_m, tr$markers$better, tr$markers$fmt)))))
+  }
+  if (!is.null(opp)) {
+    TZ <- if (side == "off") TZ_DEF else TZ_OFF
+    oz <- TZ[TZ$team == opp, ]
+    if (nrow(oz) && !is.null(tr$sig) && nrow(tr$sig)) {
+      zs <- sapply(tr$sig$key, function(k) oz[[paste0("z_", k)]])
+      shift <- mean(tr$sig$slope * zs, na.rm = TRUE)
+      hits <- sum((tr$sig$r < 0 & zs > 0.5) | (tr$sig$r > 0 & zs < -0.5), na.rm = TRUE)
+      fit <- if (shift <= -0.03) sprintf("%s matches its struggle profile", opp) else
+             if (shift >= 0.03) sprintf("%s does not match its struggle profile (it tends to play well against this type)", opp) else
+             sprintf("%s is a neutral fit for these patterns", opp)
+      out <- paste(out, sprintf("This week: %s, fitting %d of %d struggle traits (about %+.2f EPA/play vs what the ratings expect).",
+                                fit, hits, nrow(tr$sig), if (side == "off") shift else -shift))
+    }
+    Z <- if (side == "off") DEFZ else OFFZ
+    g <- tr$g
+    g$dist <- vapply(g$opp, function(x) pdist(Z, x, opp), numeric(1))
+    g <- g[!is.na(g$dist) & g$opp != opp, ]
+    if (nrow(g)) {
+      g <- g[order(g$dist), ][seq_len(min(3, nrow(g))), ]
+      out <- paste(out, sprintf("Most similar %s it has faced: %s.", if (side == "off") "defenses" else "offenses",
+        paste(sprintf("%s (%s pts, %+.2f vs expected)", g$opp,
+                      ifelse(is.na(g$pts), "?", as.character(as.integer(g$pts))), g$y), collapse = ", ")))
+    }
+  }
+  out
+}
+
 # Team rankings
 off <- m$off_adj %>%
   left_join(m$pace %>% select(team, plays_pg, pace_rank), by = "team")
@@ -506,6 +803,8 @@ if (is.data.frame(lines) && nrow(lines) > 0) {
     ar <- unit_rows(RO, RD, a, h); ap <- unit_rows(PO, PD, a, h)
     hr <- unit_rows(RO, RD, h, a); hp <- unit_rows(PO, PD, h, a)
     ah <- unit_rows(HO, HD, a, h); hh <- unit_rows(HO, HD, h, a)
+    as_ <- tryCatch(sustain_rows(a, h), error = function(e) data.frame(note = "Stall data not available"))
+    hs_ <- tryCatch(sustain_rows(h, a), error = function(e) data.frame(note = "Stall data not available"))
     pj <- tryCatch(project_game(a, h, g$game_id[i],
                                 if ("spread" %in% names(g)) g$spread[i] else NA,
                                 if ("over_under" %in% names(g)) g$over_under[i] else NA),
@@ -520,6 +819,12 @@ if (is.data.frame(lines) && nrow(lines) > 0) {
                          home_pass = unit_text(hp, h, a, "Pass"),
                          away_havoc = havoc_text(ah, a, h),
                          home_havoc = havoc_text(hh, h, a),
+                         away_sustain = tryCatch(sustain_text(as_, a, h), error = function(e) ""),
+                         home_sustain = tryCatch(sustain_text(hs_, h, a), error = function(e) ""),
+                         away_off_trend = tryCatch(trend_text(a, "off", h), error = function(e) ""),
+                         home_def_trend = tryCatch(trend_text(h, "def", a), error = function(e) ""),
+                         home_off_trend = tryCatch(trend_text(h, "off", a), error = function(e) ""),
+                         away_def_trend = tryCatch(trend_text(a, "def", h), error = function(e) ""),
                          kicking = kick_text(a, h),
                          weather = wx_text(g$game_id[i]),
                          overall = overall_text(a, h, ao, ho)),
@@ -531,10 +836,47 @@ if (is.data.frame(lines) && nrow(lines) > 0) {
          home_off = r4(ho),
          away_run = r4(ar), away_pass = r4(ap),
          home_run = r4(hr), home_pass = r4(hp),
-         away_havoc = r4(ah), home_havoc = r4(hh))
+         away_havoc = r4(ah), home_havoc = r4(hh),
+         away_sustain = r4(as_), home_sustain = r4(hs_))
   })
 }
 wj(slate, "slate.json")
+
+# Team-profile trends for every FBS team
+trends <- lapply(fbs, function(t) list(team = t,
+  off = tryCatch(trend_text(t, "off"), error = function(e) ""),
+  def = tryCatch(trend_text(t, "def"), error = function(e) "")))
+wj(trends, "trends.json")
+
+# ---- Play-calling tendencies (neutral = 1st/2nd down, within 14, Q1-3) ----
+tdp <- m$gt %>%
+  filter(offense_play %in% fbs, defense_play %in% fbs) %>%
+  left_join(m$d_split %>% select(team, rush_d_rank, pass_d_rank), by = c("defense_play" = "team")) %>%
+  mutate(margin = offense_score - defense_score,
+         neutral = down %in% 1:2 & abs(margin) <= 14 & period <= 3,
+         pass = run_or_pass == "Pass",
+         strong_run = rush_d_rank <= 60, strong_pass = pass_d_rank <= 60)
+tsum <- function(d) list(
+  games = n_distinct(d$game_id),
+  neutral_pass = mean(d$pass[d$neutral]),
+  run_epa = mean(d$ppa[!d$pass], na.rm = TRUE),
+  pass_epa = mean(d$ppa[d$pass], na.rm = TRUE))
+nz <- function(v) if (length(v) && is.finite(v)) round(v, 3) else NULL
+tend <- lapply(fbs, function(t) {
+  d <- tdp[tdp$offense_play == t, ]
+  if (nrow(d) < 100) return(list(team = t))
+  sr <- tsum(d[d$strong_run %in% TRUE, ]); wr <- tsum(d[d$strong_run %in% FALSE, ])
+  sp <- tsum(d[d$strong_pass %in% TRUE, ]); wp <- tsum(d[d$strong_pass %in% FALSE, ])
+  r <- function(x) lapply(x, nz)
+  list(team = t,
+       neutral_pass = nz(mean(d$pass[d$neutral])),
+       trailing = nz(mean(d$pass[d$margin <= -8 & d$down %in% 1:2])),
+       leading = nz(mean(d$pass[d$margin >= 8 & d$down %in% 1:2])),
+       second_long = nz(mean(d$pass[d$down == 2 & d$distance >= 7])),
+       third_short_run = nz(mean(!d$pass[d$down == 3 & d$distance <= 2])),
+       strong_run = r(sr), weak_run = r(wr), strong_pass = r(sp), weak_pass = r(wp))
+})
+wj(tend, "tendencies.json")
 
 # ---- Pick tracker: log each projection once before kickoff, grade after ----
 log_path <- "data/projections_log.csv"

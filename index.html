@@ -116,7 +116,7 @@
 <div class="top"><div class="bar">
   <div class="brand">The <em>Composite</em></div>
   <nav class="nav" id="nav">
-    <a href="#games" class="on">Games</a><a href="#tracker">Tracker</a><a href="#stats">Team Stats</a><a href="#chart">Chart</a>
+    <a href="#games" class="on">Games</a><a href="#tracker">Tracker</a><a href="#accuracy">Accuracy</a><a href="#stats">Team Stats</a><a href="#chart">Chart</a>
   </nav>
   <button class="theme" id="theme">Light</button>
 </div></div>
@@ -139,6 +139,12 @@
     <h2 class="sec">Projection tracker</h2>
     <p class="sub">Every projection is saved before kickoff and graded automatically from the final score. Nothing is changed after the fact. The model is new, so treat it as unproven until this record has a few weeks behind it.</p>
     <div id="trk"></div>
+  </section>
+
+  <section id="accuracy">
+    <h2 class="sec">Model accuracy</h2>
+    <p class="sub">Walk-forward backtest on this season: each week is projected using only games played before it, then compared with the final score and the closing line. Settings are chosen on the early weeks ("tune") and checked on the later weeks ("test"); the test weeks are the honest number. "Miss" is the average error in points; the closing line's miss is the bar to beat.</p>
+    <div id="acc"></div>
   </section>
 
   <section id="stats">
@@ -185,7 +191,20 @@ const get = f => fetch("data/" + f + "?v=" + Date.now()).then(r => r.ok ? r.json
 })();
 
 // ---------- teams (logos + colors) ----------
-let TEAMS = {};
+let TEAMS = {}, TRENDS = {}, TEND = {};
+function tendPanel(t){
+  const x = TEND[t]; if (!x || x.neutral_pass == null) return "";
+  const p = v => v == null ? "–" : Math.round(v*100) + "%";
+  const e = v => v == null ? "–" : (v >= 0 ? "+" : "") + Number(v).toFixed(3);
+  const row = (lbl, a, b) => a && b && a.games && b.games ? (() => {
+    const sh = (a.neutral_pass - b.neutral_pass) * 100;
+    const txt = Math.abs(sh) < 3 ? "no real change" : (sh > 0 ? `passes ${sh.toFixed(0)} pts more` : `runs ${(-sh).toFixed(0)} pts more`);
+    return `<tr><td>${lbl}</td><td>${p(a.neutral_pass)} <span class="rk">vs ${p(b.neutral_pass)}</span></td><td>${e(a.run_epa)} <span class="rk">vs ${e(b.run_epa)}</span></td><td>${e(a.pass_epa)} <span class="rk">vs ${e(b.pass_epa)}</span></td><td>${txt}</td></tr>`; })() : "";
+  return `<h5>${esc(t)} play-calling</h5>
+    <p class="small">Neutral pass rate <b>${p(x.neutral_pass)}</b> · trailing 8+ ${p(x.trailing)} · leading 8+ ${p(x.leading)} · 2nd &amp; 7+ pass ${p(x.second_long)} · 3rd &amp; 1–2 run ${p(x.third_short_run)}</p>
+    <div class="gt"><table><thead><tr><th>Facing (top 60 vs rest)</th><th>Pass rate</th><th>Run EPA</th><th>Pass EPA</th><th>Adjusts?</th></tr></thead><tbody>
+    ${row("Strong run D", x.strong_run, x.weak_run)}${row("Strong pass D", x.strong_pass, x.weak_pass)}</tbody></table></div>`;
+}
 const col = c => { if (!c) return null; c = String(c).trim(); if (!c || c === "NA" || c === "null") return null; return c.startsWith("#") ? c : "#" + c; };
 const tcolor = t => col(TEAMS[t]?.color) || "#3a4652";
 function logo(t){
@@ -227,7 +246,13 @@ function card(g, i){
   }
   const P = t => w[t] ? `<p class="${t.includes("_") ? "" : (t === "overall" ? "ov" : (t === "kicking" || t === "weather" ? "ctx" : ""))}">${esc(w[t])}</p>` : "";
   const panes = {
-    breakdown: (p && p.market ? `<p class="ov">${esc(p.market)}</p>` : "") + P("away") + P("home") + P("overall") + P("kicking") + P("weather") + `<p class="small">Auto-generated from the numbers in this card.</p>`,
+    breakdown: (p && p.market ? `<p class="ov">${esc(p.market)}</p>` : "") + P("away") + P("away_sustain") + P("home") + P("home_sustain") + P("overall") + P("kicking") + P("weather") + `<p class="small">Auto-generated from the numbers in this card.</p>`,
+    sustain: P("away_sustain") + bars(g.away_sustain, g.away, g.home) + `<h5></h5>` + P("home_sustain") + bars(g.home_sustain, g.home, g.away) +
+      `<p class="small">A series is a set of downs from a 1st down. It stalls if the drive never gets another 1st down or a score. Each stall bar compares how often the offense stalls that way with how often the defense forces it (rank #1 = stalls least / forces most). Projected risk = offense rate + defense rate − FBS average.</p>`,
+    tendencies: tendPanel(g.away) + tendPanel(g.home) + `<p class="small">Neutral = 1st/2nd down, score within 14, quarters 1–3. "vs" = the same stat against weaker defenses. League-wide, offenses barely change play-calling against strong run defenses, and those that do don't do better.</p>`,
+    trends: [["away_off_trend", g.away + " offense"], ["home_def_trend", g.home + " defense"], ["home_off_trend", g.home + " offense"], ["away_def_trend", g.away + " defense"]]
+      .map(([k, t]) => w[k] ? `<h5>${esc(t)}</h5><p>${esc(w[k])}</p>` : "").join("") +
+      `<p class="small">Each game is graded against what both teams' ratings expected, so "played a better team" is taken out. Traits are correlations over about 10–12 games: patterns, not proof.</p>`,
     matchup: `<h5>${esc(g.away)} offense vs ${esc(g.home)} defense</h5>${bars(g.away_off, g.away, g.home)}<h5>${esc(g.home)} offense vs ${esc(g.away)} defense</h5>${bars(g.home_off, g.home, g.away)}`,
     run: P("away_run") + bars(g.away_run, g.away, g.home) + `<h5></h5>` + P("home_run") + bars(g.home_run, g.home, g.away),
     pass: P("away_pass") + bars(g.away_pass, g.away, g.home) + `<h5></h5>` + P("home_pass") + bars(g.home_pass, g.home, g.away),
@@ -235,7 +260,7 @@ function card(g, i){
     model: p ? `<p>${esc(p.text)}</p><p>${esc(p.evidence)}</p>` : `<p class="small">No projection for this game yet.</p>`
   };
   PANES[i] = panes;
-  const names = {breakdown:"Breakdown", matchup:"Matchup", run:"Run", pass:"Pass", havoc:"Havoc", model:"Model"};
+  const names = {breakdown:"Breakdown", trends:"Trends", tendencies:"Play-calling", sustain:"Sustain", matchup:"Matchup", run:"Run", pass:"Pass", havoc:"Havoc", model:"Model"};
   return `<article class="gc" data-i="${i}" data-teams="${esc((g.away + " " + g.home).toLowerCase())}">
     <div class="stripe"><i style="background:${tcolor(g.away)}"></i><i style="background:${tcolor(g.home)}"></i></div>
     <div class="gh"><span>${esc(when)}</span><span>${esc(g.provider || "")}</span></div>
@@ -328,7 +353,9 @@ function drawBoard(){
 function drawTeam(){
   const team = document.getElementById("tsel").value;
   const o = ST.off.find(r => r.team === team) || {}, d = ST.def.find(r => r.team === team) || {};
-  document.getElementById("profh").innerHTML = `<div class="prof">${logo(team)}<h3>${esc(team)}</h3></div>`;
+  const tr = TRENDS[team] || {};
+  document.getElementById("profh").innerHTML = `<div class="prof">${logo(team)}<h3>${esc(team)}</h3></div>` +
+    (tr.off || tr.def || TEND[team] ? `<div class="gc" style="margin-bottom:12px"><div class="pane">${tendPanel(team)}${tr.off ? `<h5>Offense trends</h5><p>${esc(tr.off)}</p>` : ""}${tr.def ? `<h5>Defense trends</h5><p>${esc(tr.def)}</p>` : ""}</div></div>` : "");
   let h = `<thead><tr><th>Stat</th><th>Offense</th><th>#</th><th>Defense (allowed)</th><th>#</th></tr></thead><tbody>`;
   groups().forEach(g => {
     h += `<tr class="grp"><td colspan="5">${esc(g)}</td></tr>`;
@@ -384,8 +411,30 @@ function drawScatter(){
   el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Offense vs defense adjusted EPA for every FBS team">${g}</svg>`;
 }
 
+
+// ---------- backtest ----------
+async function initAccuracy(){
+  const b = await get("backtest.json"), el = document.getElementById("acc");
+  if (!b || !b.default) { el.innerHTML = `<div class="empty">No backtest yet. Run "Backtest CFB model" from the Actions tab on GitHub.</div>`; return; }
+  const one = x => Array.isArray(x) ? x[0] : x;
+  const D = one(b.default), B = one(b.best), N = one(b.best_nostall), S = one(b.best_stall);
+  const rec = (w,l) => ok(w) ? `${w}-${l} <span class="rk">${(100*w/Math.max(1,w+l)).toFixed(1)}%</span>` : "–";
+  const miss = (m,k) => ok(m) ? `<b class="${m <= k ? "" : ""}">${num(m,2)}</b> <span class="rk">vs ${num(k,2)}</span>` : "–";
+  const desc = r => r ? `window ${r.window} · min ${r.k} games · ${r.weight} weights · home ${r.hfa} · shrink ${r.shrink} · stall weight ${r.stall}` : "";
+  const row = (name, r) => r ? `<tr><td>${name}<div class="small">${desc(r)}</div></td><td>${miss(r.test_mae_margin, r.test_mae_market)}</td><td>${miss(r.test_mae_total, r.test_mae_total_market)}</td><td>${rec(r.test_ats_w, r.test_ats_l)}</td><td>${rec(r.test_ats3_w, r.test_ats3_l)}</td><td>${rec(r.test_tot_w, r.test_tot_l)}</td><td>${rec(r.test_tot4_w, r.test_tot4_l)}</td></tr>` : "";
+  const beat = B && B.test_mae_margin < B.test_mae_market;
+  el.innerHTML = `<div class="kpis">
+      <div class="kpi"><b>${B ? num(B.test_mae_margin,1) : "–"}</b><span>Best model: avg miss on margin (test weeks ${esc(b.test_weeks)})</span></div>
+      <div class="kpi"><b>${B ? num(B.test_mae_market,1) : "–"}</b><span>Closing line: avg miss on margin</span></div>
+      <div class="kpi"><b>${B ? B.test_games : "–"}</b><span>Test games graded</span></div>
+      <div class="kpi"><b style="color:${beat ? "var(--good)" : "var(--bad)"}">${beat ? "Beats" : "Behind"}</b><span>the closing line on margin</span></div></div>
+    <div class="wrap"><table><thead><tr><th>Settings</th><th>Margin miss</th><th>Total miss</th><th>ATS</th><th>ATS 3+ off</th><th>Totals</th><th>Totals 4+ off</th></tr></thead><tbody>
+      ${row("Current settings", D)}${row("Best overall", B)}${row("Best without stall model", N)}${row("Best with stall model", S)}
+    </tbody></table></div>
+    <p class="small">Test weeks ${esc(b.test_weeks)} · tuned on weeks ${esc(b.tune_weeks)} · run ${esc(b.generated)}. Records exclude pushes.</p>`;
+}
 // ---------- nav highlight ----------
-const secs = ["games","tracker","stats","chart"];
+const secs = ["games","tracker","accuracy","stats","chart"];
 addEventListener("scroll", () => {
   let cur = "games"; secs.forEach(id => { const e = document.getElementById(id); if (e && e.getBoundingClientRect().top < 120) cur = id; });
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#" + cur));
@@ -393,13 +442,16 @@ addEventListener("scroll", () => {
 
 // ---------- boot ----------
 (async () => {
-  const [meta, slate, teams] = await Promise.all([get("meta.json"), get("slate.json"), get("teams.json")]);
+  const [meta, slate, teams, trends, tend] = await Promise.all([get("meta.json"), get("slate.json"), get("teams.json"), get("trends.json"), get("tendencies.json")]);
   (teams || []).forEach(t => TEAMS[t.team] = t);
+  (trends || []).forEach(t => TRENDS[t.team] = t);
+  (tend || []).forEach(t => TEND[t.team] = t);
   document.getElementById("meta").innerHTML = meta
     ? `<span class="pill"><b>${meta.season}</b> season</span><span class="pill">Data through <b>week ${meta.through_week}</b></span><span class="pill"><b>${meta.teams}</b> FBS teams</span><span class="pill">Updated <b>${esc(meta.updated)}</b></span>`
     : `<span class="pill">Data appears after the first automatic run</span>`;
   drawSlate(slate, meta);
   initTracker();
+  initAccuracy();
   initStats();
 })();
 </script>
