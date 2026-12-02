@@ -457,7 +457,7 @@ SIT_DD <- c(d1_10 = "1st & 10+", d1_sh = "1st & short/goal", d2_s = "2nd & 1-3",
             d3_l = "3rd/4th & 7-10", d3_xl = "3rd/4th & 11+")
 SIT_ZN <- c(z1 = "Own 1-24", z2 = "Own 25-49", z3 = "Midfield 50-41", z4 = "Opp 40-21", z5 = "Red zone 20-11", z6 = "Inside 10")
 SIT_SD <- c(sd_std = "Standard downs", sd_pass = "Passing downs")   # passing downs = 2nd & 8+, 3rd/4th & 5+
-SIT_SUB <- c(runrate = "Run Rate", run_sr = "Run SR%", pass_sr = "Pass SR%", run_epa = "EPA/Rush", pass_epa = "EPA/Dropback")
+SIT_SUB <- c(runrate = "Run Rate", passrate = "Pass Rate", run_sr = "Run SR%", pass_sr = "Pass SR%", run_epa = "EPA/Rush", pass_epa = "EPA/Dropback")
 sitp <- m$gt %>% filter(down %in% 1:4, !is.na(distance), !is.na(yards_to_goal), yards_to_goal > 0) %>%
   mutate(type = ifelse(run_or_pass == "Run", "run", "pass"), run = as.numeric(type == "run"),
          epa = suppressWarnings(as.numeric(ppa)), sr = as.numeric(success), expl = as.numeric(coalesce(as.logical(explosive), FALSE)),
@@ -506,6 +506,8 @@ sit_side <- function(tc, sfx) {
   out %>% left_join(w2, by = "team")
 }
 sit_off <- sit_side("offense_play", "o"); sit_def <- sit_side("defense_play", "d")
+add_passrate <- function(x) { for (cn in grep("_runrate$", names(x), value = TRUE)) x[[sub("_runrate$", "_passrate", cn)]] <- 1 - x[[cn]]; x }
+sit_off <- add_passrate(sit_off); sit_def <- add_passrate(sit_def)
 
 stats_off <- side_table("offense_play", "defense_play", m$off_adj, run_u$off, pass_u$off, "off_", m$def_adj) %>%
   left_join(stall_off %>% select(-any_of("series_n")), by = "team") %>% left_join(sit_off, by = "team")
@@ -576,7 +578,7 @@ sit_cat <- do.call(rbind, lapply(list(list(SIT_SD, "Standard / passing downs", S
                                       list(SIT_ZN, "Field zone", SIT_SUB)), function(v)
   do.call(rbind, lapply(names(v[[1]]), function(k) do.call(rbind, lapply(names(v[[3]]), function(su)
     data.frame(key = paste0("s_", k, "_", su), label = paste0(v[[1]][[k]], ": ", v[[3]][[su]]), group = v[[2]],
-               fmt = ifelse(grepl("epa", su), "epa", "pct"), good_off = ifelse(su == "runrate", "none", "high"),
+               fmt = ifelse(grepl("epa", su), "epa", "pct"), good_off = ifelse(su %in% c("runrate", "passrate"), "none", "high"),
                sit = v[[1]][[k]], sub = v[[3]][[su]], stringsAsFactors = FALSE)))))))
 catalog <- rbind(catalog, sit_cat)
 catalog$good_def <- ifelse(catalog$good_off == "high", "low", ifelse(catalog$good_off == "low", "high", "none"))
