@@ -254,7 +254,7 @@ function card(g, i){
   }
   const P = t => w[t] ? `<p class="${t.includes("_") ? "" : (t === "overall" ? "ov" : (t === "kicking" || t === "weather" ? "ctx" : ""))}">${esc(w[t])}</p>` : "";
   const panes = {
-    breakdown: (p && p.market ? `<p class="ov">${esc(p.market)}</p>` : "") + P("away") + P("away_sustain") + P("home") + P("home_sustain") + P("overall") + P("kicking") + P("weather") + `<p class="small">Auto-generated from the numbers in this card.</p>`,
+    breakdown: (p && p.market ? `<p class="ov">${esc(p.market)}</p>` : "") + P("away") + P("away_sustain") + P("away_pressure") + P("home") + P("home_sustain") + P("home_pressure") + P("overall") + P("kicking") + P("weather") + `<p class="small">Auto-generated from the numbers in this card.</p>`,
     sustain: P("away_sustain") + bars(g.away_sustain, g.away, g.home) + `<h5></h5>` + P("home_sustain") + bars(g.home_sustain, g.home, g.away) +
       `<p class="small">A series is a set of downs from a 1st down. It stalls if the drive never gets another 1st down or a score. Each stall bar compares how often the offense stalls that way with how often the defense forces it (rank #1 = stalls least / forces most). Projected risk = offense rate + defense rate − FBS average.</p>`,
     tendencies: tendPanel(g.away) + tendPanel(g.home) + `<p class="small">Neutral = 1st/2nd down, score within 14, quarters 1–3. "vs" = the same stat against weaker defenses. League-wide, offenses barely change play-calling against strong run defenses, and those that do don't do better.</p>`,
@@ -264,11 +264,12 @@ function card(g, i){
     matchup: `<h5>${esc(g.away)} offense vs ${esc(g.home)} defense</h5>${bars(g.away_off, g.away, g.home)}<h5>${esc(g.home)} offense vs ${esc(g.away)} defense</h5>${bars(g.home_off, g.home, g.away)}`,
     run: P("away_run") + bars(g.away_run, g.away, g.home) + `<h5></h5>` + P("home_run") + bars(g.home_run, g.home, g.away),
     pass: P("away_pass") + bars(g.away_pass, g.away, g.home) + `<h5></h5>` + P("home_pass") + bars(g.home_pass, g.home, g.away),
-    havoc: P("away_havoc") + bars(g.away_havoc, g.away, g.home) + `<h5></h5>` + P("home_havoc") + bars(g.home_havoc, g.home, g.away),
-    model: p ? `<p>${esc(p.text)}</p><p>${esc(p.evidence)}</p>` : `<p class="small">No projection for this game yet.</p>`
+    havoc: (g.pressure && ok(g.pressure.away_proj) ? `<div class="kpis"><div class="kpi"><b>${pct(g.pressure.away_proj)}</b><span>Projected pressure on ${esc(g.away)}'s QB</span></div><div class="kpi"><b>${pct(g.pressure.home_proj)}</b><span>Projected pressure on ${esc(g.home)}'s QB</span></div><div class="kpi"><b>${pct(g.pressure.fbs_avg)}</b><span>FBS average</span></div></div>` : "") +
+      P("away_pressure") + bars(g.away_pressure, g.away, g.home) + `<h5></h5>` + P("home_pressure") + bars(g.home_pressure, g.home, g.away) + `<h5>Havoc</h5>` + P("away_havoc") + bars(g.away_havoc, g.away, g.home) + `<h5></h5>` + P("home_havoc") + bars(g.home_havoc, g.home, g.away),
+    model: p ? `<p>${esc(p.text)}</p><p>${esc(p.evidence)}</p>` + (g.pressure && ok(g.pressure.away_proj) ? `<p>Projected pressure rate: ${esc(g.away)}'s QB ${pct(g.pressure.away_proj)}, ${esc(g.home)}'s QB ${pct(g.pressure.home_proj)} (FBS ${pct(g.pressure.fbs_avg)}). Shown for context; it is not in the projected score until the backtest says it helps.</p>` : "") : `<p class="small">No projection for this game yet.</p>`
   };
   PANES[i] = panes;
-  const names = {breakdown:"Breakdown", trends:"Trends", tendencies:"Play-calling", sustain:"Sustain", matchup:"Matchup", run:"Run", pass:"Pass", havoc:"Havoc", model:"Model"};
+  const names = {breakdown:"Breakdown", trends:"Trends", tendencies:"Play-calling", sustain:"Sustain", matchup:"Matchup", run:"Run", pass:"Pass", havoc:"Pressure", model:"Model"};
   return `<article class="gc" data-i="${i}" data-teams="${esc((g.away + " " + g.home).toLowerCase())}">
     <div class="stripe"><i style="background:${tcolor(g.away)}"></i><i style="background:${tcolor(g.home)}"></i></div>
     <div class="gh"><span>${esc(when)}</span><span>${esc(g.provider || "")}</span></div>

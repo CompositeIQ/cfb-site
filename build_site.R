@@ -159,6 +159,73 @@ havoc_text <- function(rows, o, d) {
           o, 100 * r$offense, as.integer(r$off_rank), d, 100 * r$defense, as.integer(r$def_rank), verdict)
 }
 
+# ---- Pressure: sacks + QB hurries per dropback (hurries from CFBD defensive box scores) ----
+# CFBD has no blitz or charted-pressure data; hurries are the closest thing it records.
+pr_box <- bind_rows(lapply(seq_len(week_now), function(w) {
+  x <- safe(cfbd_game_player_stats(year = m$year, week = w, category = "defensive"))
+  if (!is.data.frame(x) || !nrow(x)) return(NULL)
+  hc <- grep("qb_hur|hurr", names(x), ignore.case = TRUE, value = TRUE)[1]
+  gc <- intersect(c("game_id", "id"), names(x))[1]; tc <- intersect(c("team", "school"), names(x))[1]
+  if (is.na(hc) || is.na(gc) || is.na(tc)) return(NULL)
+  tibble(game_id = as.character(x[[gc]]), team = as.character(x[[tc]]), hur = suppressWarnings(as.numeric(x[[hc]])))
+}))
+press_ok <- is.data.frame(pr_box) && nrow(pr_box) > 0
+lgpr <- NA_real_; epa_per5 <- NA_real_
+press_off <- tibble(team = fbs); press_def <- tibble(team = fbs)
+if (press_ok) {
+  pg_h <- pr_box %>% group_by(game_id, defense_play = team) %>% summarise(hur = sum(hur, na.rm = TRUE), .groups = "drop")
+  pgm <- m$all_plays %>% filter(run_or_pass == "Pass") %>% mutate(game_id = as.character(game_id)) %>%
+    group_by(game_id, offense_play, defense_play) %>%
+    summarise(dropbacks = n(), sacks = sum(grepl("Sack", play_type)),
+              pass_epa = mean(suppressWarnings(as.numeric(ppa)), na.rm = TRUE), .groups = "drop") %>%
+    inner_join(pg_h, by = c("game_id", "defense_play")) %>%
+    filter(offense_play %in% fbs, defense_play %in% fbs, dropbacks >= 10) %>%
+    mutate(press = hur + sacks, pr = press / dropbacks)
+  press_ok <- nrow(pgm) > 50
+  if (press_ok) {
+    lgpr <- sum(pgm$press) / sum(pgm$dropbacks)
+    adjp <- adjust(pgm, "pr")
+    side_p <- function(tc, adjtab, adjcol) pgm %>% group_by(team = .data[[tc]]) %>%
+      summarise(pressure_rate = sum(press) / sum(dropbacks), hurry_rate = sum(hur) / sum(dropbacks),
+                sack_per_pressure = ifelse(sum(press) > 0, sum(sacks) / sum(press), NA_real_), .groups = "drop") %>%
+      left_join(adjtab %>% rename(adj_pressure = all_of(adjcol)), by = "team")
+    press_off <- side_p("offense_play", adjp$off, "o"); press_def <- side_p("defense_play", adjp$def, "d")
+    epa_per5 <- 0.05 * coef(lm(pass_epa ~ pr, data = pgm, weights = dropbacks))[["pr"]]
+    message(sprintf("Pressure: %d games, FBS pressure rate %.1f%%, +5 pts of pressure = %+.3f EPA/dropback",
+                    nrow(pgm), 100 * lgpr, epa_per5))
+  }
+}
+if (!press_ok) message("Pressure skipped: no QB hurry data returned")
+PR_LBL <- c(adj_pressure = "Pressure rate (adj)", pressure_rate = "Pressure rate", hurry_rate = "QB hurry rate",
+            sack_per_pressure = "Pressures that become sacks")
+lbl_p <- function(x) { k <- intersect(names(PR_LBL), names(x)); x <- x[, c("team", k)]; names(x) <- c("team", unname(PR_LBL[k])); x }
+hg_po <- setNames(rep(FALSE, length(PR_LBL)), unname(PR_LBL)); hg_pd <- !hg_po
+PRO <- if (press_ok) rank_long(lbl_p(press_off), hg_po) else NULL
+PRD <- if (press_ok) rank_long(lbl_p(press_def), hg_pd) else NULL
+press_rows <- function(o, d) if (press_ok) unit_rows(PRO, PRD, o, d) else data.frame()
+press_proj <- function(rows) {
+  r <- rows[rows$stat == "Pressure rate (adj)", ]
+  if (!nrow(r) || is.na(r$offense) || is.na(r$defense)) return(NA_real_)
+  max(0, r$offense + r$defense - lgpr)
+}
+pressure_text <- function(rows, o, d) {
+  if (!is.data.frame(rows) || !nrow(rows)) return("")
+  r <- rows[rows$stat == "Pressure rate (adj)", ]; pj <- press_proj(rows)
+  if (!nrow(r) || is.na(pj)) return("")
+  verdict <- if (pj >= lgpr + 0.03) sprintf("%s's quarterback should face more pressure than usual", o) else
+             if (pj <= lgpr - 0.03) sprintf("%s's quarterback should have a cleaner pocket than usual", o) else
+             "about an average amount of pressure"
+  out <- sprintf("Pressure (sacks + QB hurries per dropback, opponent-adjusted): %s's offense allows %.1f%% (#%d), and %s's defense creates %.1f%% (#%d). Projected against each other: %.1f%% (FBS average %.1f%%), so %s.",
+                 o, 100 * r$offense, as.integer(r$off_rank), d, 100 * r$defense, as.integer(r$def_rank), 100 * pj, 100 * lgpr, verdict)
+  if (!is.na(epa_per5)) out <- paste(out, sprintf("Across FBS this season, each extra 5 points of pressure rate in a game goes with %+.3f EPA per dropback, so that works out to about %+.3f for %s.",
+                                                  epa_per5, epa_per5 * (pj - lgpr) / 0.05, o))
+  sc <- rows[rows$stat == "Pressures that become sacks", ]
+  if (nrow(sc) && !is.na(sc$offense) && !is.na(sc$defense))
+    out <- paste(out, sprintf("%.0f%% of the pressure %s allows becomes a sack (#%d), and %.0f%% of %s's pressure does (#%d).",
+                              100 * sc$offense, o, as.integer(sc$off_rank), 100 * sc$defense, d, as.integer(sc$def_rank)))
+  paste(out, "Hurries come from box scores; CFBD has no blitz data.")
+}
+
 # ---- Kicking (from the season's play-by-play already pulled) ----
 raw_plays <- tryCatch(readRDS(file.path(OUT_DIR, paste0("data_", m$year, ".rds")))$plays,
                       error = function(e) NULL)
@@ -510,9 +577,9 @@ add_passrate <- function(x) { for (cn in grep("_runrate$", names(x), value = TRU
 sit_off <- add_passrate(sit_off); sit_def <- add_passrate(sit_def)
 
 stats_off <- side_table("offense_play", "defense_play", m$off_adj, run_u$off, pass_u$off, "off_", m$def_adj) %>%
-  left_join(stall_off %>% select(-any_of("series_n")), by = "team") %>% left_join(sit_off, by = "team")
+  left_join(stall_off %>% select(-any_of("series_n")), by = "team") %>% left_join(sit_off, by = "team") %>% left_join(press_off, by = "team")
 stats_def <- side_table("defense_play", "offense_play", m$def_adj, run_u$def, pass_u$def, "def_", m$off_adj) %>%
-  left_join(stall_def %>% select(-any_of("series_n")), by = "team") %>% left_join(sit_def, by = "team")
+  left_join(stall_def %>% select(-any_of("series_n")), by = "team") %>% left_join(sit_def, by = "team") %>% left_join(press_def, by = "team")
 
 # Catalog: label, group, format and which direction is good (for the offense side)
 cat_rows <- list(
@@ -568,6 +635,8 @@ cat_rows <- list(
   c("run_neg_rate","Runs for Loss %","Sustain","pct","low"), c("first_run_sr","1st-Down Run SR%","Sustain","pct","high"),
   c("first_pass_sr","1st-Down Pass SR%","Sustain","pct","high"), c("third_short_conv","3rd & Short Conv % (1-3)","Sustain","pct","high"),
   c("third_med_conv","3rd & Medium Conv % (4-6)","Sustain","pct","high"), c("third_long_conv","3rd & Long Conv % (7+)","Sustain","pct","high"),
+  c("adj_pressure","Pressure Rate (adj, sacks + hurries)","Pressure","pct","low"), c("pressure_rate","Pressure Rate","Pressure","pct","low"),
+  c("hurry_rate","QB Hurry Rate","Pressure","pct","low"), c("sack_per_pressure","Pressures That Become Sacks","Pressure","pct","low"),
   c("sos","Strength Faced (#1 = toughest)","Schedule","epa","low")
 )
 catalog <- do.call(rbind, lapply(cat_rows, function(r)
@@ -870,6 +939,7 @@ if (is.data.frame(lines) && nrow(lines) > 0) {
     ar <- unit_rows(RO, RD, a, h); ap <- unit_rows(PO, PD, a, h)
     hr <- unit_rows(RO, RD, h, a); hp <- unit_rows(PO, PD, h, a)
     ah <- unit_rows(HO, HD, a, h); hh <- unit_rows(HO, HD, h, a)
+    apr <- tryCatch(press_rows(a, h), error = function(e) data.frame()); hpr <- tryCatch(press_rows(h, a), error = function(e) data.frame())
     as_ <- tryCatch(sustain_rows(a, h), error = function(e) data.frame(note = "Stall data not available"))
     hs_ <- tryCatch(sustain_rows(h, a), error = function(e) data.frame(note = "Stall data not available"))
     pj <- tryCatch(project_game(a, h, g$game_id[i],
@@ -878,12 +948,17 @@ if (is.data.frame(lines) && nrow(lines) > 0) {
                    error = function(e) { message("Projection skipped for ", a, " at ", h, ": ", conditionMessage(e)); NULL })
     list(away = a, home = h, game_id = as.character(g$game_id[i]),
          projection = if (is.null(pj)) NULL else lapply(pj, function(v) if (is.numeric(v)) round(v, 2) else v),
+         pressure = list(away_proj = round(tryCatch(press_proj(apr), error = function(e) NA_real_), 4),
+                         home_proj = round(tryCatch(press_proj(hpr), error = function(e) NA_real_), 4),
+                         fbs_avg = round(lgpr, 4)),
          writeup  = list(away = side_text(ao, a, h),
                          home = side_text(ho, h, a),
                          away_run  = unit_text(ar, a, h, "Run"),
                          away_pass = unit_text(ap, a, h, "Pass"),
                          home_run  = unit_text(hr, h, a, "Run"),
                          home_pass = unit_text(hp, h, a, "Pass"),
+                         away_pressure = tryCatch(pressure_text(apr, a, h), error = function(e) ""),
+                         home_pressure = tryCatch(pressure_text(hpr, h, a), error = function(e) ""),
                          away_havoc = havoc_text(ah, a, h),
                          home_havoc = havoc_text(hh, h, a),
                          away_sustain = tryCatch(sustain_text(as_, a, h), error = function(e) ""),
@@ -904,6 +979,7 @@ if (is.data.frame(lines) && nrow(lines) > 0) {
          away_run = r4(ar), away_pass = r4(ap),
          home_run = r4(hr), home_pass = r4(hp),
          away_havoc = r4(ah), home_havoc = r4(hh),
+         away_pressure = if (nrow(apr)) r4(apr) else NULL, home_pressure = if (nrow(hpr)) r4(hpr) else NULL,
          away_sustain = r4(as_), home_sustain = r4(hs_))
   })
 }
