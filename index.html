@@ -82,6 +82,7 @@
   .legend{display:flex;justify-content:space-between;font-size:11px;color:var(--dim);margin-bottom:4px}
   .small{font-size:12px;color:var(--muted)}
   /* tables */
+  .cb{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}.cb label{display:flex;gap:6px;align-items:center;font-weight:700;color:var(--muted);flex:1 1 280px}.cb select,.cb input{margin:0;max-width:none;flex:1}.cb input{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:9px 12px;font:inherit;flex:1 1 220px}
   .wrap{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:14px}
   table{border-collapse:collapse;width:100%;font-size:13px}
   th,td{padding:9px 11px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
@@ -154,6 +155,7 @@
     <div id="board">
       <div class="chips" id="side"><button class="chip on" data-s="off">Offense</button><button class="chip" data-s="def">Defense</button></div>
       <div class="chips" id="groups"></div>
+      <div class="chips" id="subs"></div>
       <input type="search" id="q" placeholder="Search teams…">
       <div class="wrap"><table id="st"></table></div>
     </div>
@@ -165,8 +167,14 @@
   </section>
 
   <section id="chart">
-    <h2 class="sec">The landscape</h2>
-    <p class="sub">Adjusted EPA per play: offense across, defense up (better defenses higher). Top-right is good on both sides.</p>
+    <h2 class="sec">Chart builder</h2>
+    <p class="sub">Pick any two stats: offense, defense, or net (offense minus defense), including play-by-play splits by down, distance and field zone. Axes flip so better is always right and up.</p>
+    <div class="cb">
+      <label>X <select id="cx"></select></label>
+      <label>Y <select id="cy"></select></label>
+      <button class="chip" id="cswap">Swap</button><button class="chip" id="crand">Random</button>
+      <input id="chl" placeholder="Highlight teams: Georgia, Texas">
+    </div>
     <div class="chart" id="scatter"></div>
   </section>
 </main>
@@ -339,11 +347,18 @@ function drawGroups(){
   el.querySelectorAll("button").forEach(b => b.onclick = () => { ST.group = b.dataset.g; ST.sortKey = null; drawGroups(); drawBoard(); });
 }
 function drawBoard(){
-  const cols = ST.cat.filter(c => c.group === ST.group); if (!cols.length) return;
+  let cols = ST.cat.filter(c => c.group === ST.group); if (!cols.length) return;
+  const subs = [...new Set(cols.map(c => c.sub).filter(Boolean))], se = document.getElementById("subs");
+  if (subs.length) {
+    if (!subs.includes(ST.sub)) ST.sub = subs[0];
+    cols = cols.filter(c => c.sub === ST.sub);
+    se.innerHTML = subs.map(x => `<button class="chip ${x === ST.sub ? "on" : ""}" data-x="${esc(x)}">${esc(x)}</button>`).join("");
+    se.querySelectorAll("button").forEach(b => b.onclick = () => { ST.sub = b.dataset.x; ST.sortKey = null; drawBoard(); });
+  } else se.innerHTML = "";
   const side = ST.side, R = ST.ranks[side], q = document.getElementById("q").value.toLowerCase();
   const key = ST.sortKey || (cols.find(c => (side === "off" ? c.good_off : c.good_def) !== "none") || cols[0]).key;
   const rows = ST[side].filter(r => r.team.toLowerCase().includes(q)).sort((a,b) => (R[key][a.team] ?? 9999) - (R[key][b.team] ?? 9999));
-  let h = `<thead><tr><th>#</th><th>Team</th>` + cols.map(c => `<th data-k="${c.key}" class="${c.key === key ? "on" : ""}">${esc(c.label)}</th>`).join("") + `</tr></thead><tbody>`;
+  let h = `<thead><tr><th>#</th><th>Team</th>` + cols.map(c => `<th data-k="${c.key}" class="${c.key === key ? "on" : ""}">${esc(c.sit || c.label)}</th>`).join("") + `</tr></thead><tbody>`;
   h += rows.map(r => `<tr><td>${R[key][r.team] ?? "–"}</td><td><span class="tcell" data-t="${esc(r.team)}">${logo(r.team)}${esc(r.team)}</span></td>` +
     cols.map(c => `<td>${FMT[c.fmt](r[c.key])}${rkSpan(R[c.key][r.team])}</td>`).join("") + `</tr>`).join("");
   const t = document.getElementById("st"); t.innerHTML = h + "</tbody>";
@@ -358,6 +373,16 @@ function drawTeam(){
     (tr.off || tr.def || TEND[team] ? `<div class="gc" style="margin-bottom:12px"><div class="pane">${tendPanel(team)}${tr.off ? `<h5>Offense trends</h5><p>${esc(tr.off)}</p>` : ""}${tr.def ? `<h5>Defense trends</h5><p>${esc(tr.def)}</p>` : ""}</div></div>` : "");
   let h = `<thead><tr><th>Stat</th><th>Offense</th><th>#</th><th>Defense (allowed)</th><th>#</th></tr></thead><tbody>`;
   groups().forEach(g => {
+    const gc = ST.cat.filter(c => c.group === g);
+    if (gc.some(c => c.sub)) {
+      h += `<tr class="grp"><td colspan="5">${esc(g)} · success rate (rank)</td></tr><tr><td></td><td colspan="2"><b>Offense</b></td><td colspan="2"><b>Defense allowed</b></td></tr>`;
+      [...new Set(gc.map(c => c.sit))].forEach(si => {
+        const k = sub => (gc.find(c => c.sit === si && c.sub === sub) || {}).key;
+        const cell = (side, key) => key ? `${pct((side === "off" ? o : d)[key])} ${rkSpan(ST.ranks[side][key][team])}` : "–";
+        h += `<tr><td>${esc(si)}</td><td colspan="2">Runs ${pct(o[k("Run Rate")])} · Run ${cell("off", k("Run SR%"))} · Pass ${cell("off", k("Pass SR%"))}</td><td colspan="2">Run ${cell("def", k("Run SR%"))} · Pass ${cell("def", k("Pass SR%"))}</td></tr>`;
+      });
+      return;
+    }
     h += `<tr class="grp"><td colspan="5">${esc(g)}</td></tr>`;
     ST.cat.filter(c => c.group === g).forEach(c => {
       const ro = ST.ranks.off[c.key][team], rd = ST.ranks.def[c.key][team];
@@ -377,40 +402,71 @@ async function initStats(){
   const [cat, off, def] = await Promise.all([get("stats_catalog.json"), get("stats_off.json"), get("stats_def.json")]);
   if (!cat || !off || !def) { document.getElementById("board").innerHTML = `<div class="empty">Team stats appear after the next automatic run.</div>`; document.getElementById("mode").style.display = "none"; return; }
   ST.cat = cat; ST.off = off; ST.def = def; ST.group = groups()[0];
+  ST.offM = Object.fromEntries(off.map(r => [r.team, r])); ST.defM = Object.fromEntries(def.map(r => [r.team, r]));
   buildRanks(); drawGroups();
   document.getElementById("tsel").innerHTML = off.map(r => r.team).sort().map(t => `<option>${esc(t)}</option>`).join("");
   document.getElementById("tsel").onchange = drawTeam;
   document.getElementById("q").oninput = drawBoard;
   document.querySelectorAll("#side button").forEach(b => b.onclick = () => { ST.side = b.dataset.s; ST.sortKey = null; document.querySelectorAll("#side button").forEach(x => x.classList.toggle("on", x === b)); drawBoard(); });
   document.querySelectorAll("#mode button").forEach(b => b.onclick = () => setMode(b.dataset.m));
-  drawBoard(); drawScatter();
+  drawBoard(); initChart();
 }
 
 // ---------- scatter ----------
+const CSIDE = {off: "Offense", def: "Defense", net: "Net"};
+function cSpec(v){ const i = v.indexOf(":"); const s = v.slice(0, i), k = v.slice(i + 1); return {s, k, c: ST.cat.find(x => x.key === k) || {key: k, label: k, fmt: "num2"}}; }
+function cVal(v, team){ const {s, k} = cSpec(v), o = ST.offM[team] || {}, d = ST.defM[team] || {};
+  return s === "off" ? o[k] : s === "def" ? d[k] : (ok(o[k]) && ok(d[k]) ? o[k] - d[k] : null); }
+function cGood(v){ const {s, c} = cSpec(v); return s === "def" ? c.good_def : c.good_off; }
+function cLabel(v){ const {s, c} = cSpec(v); return CSIDE[s] + " " + c.label; }
+function chartOpts(){
+  let h = "";
+  ["off", "def", "net"].forEach(s => groups().forEach(g => {
+    const cs = ST.cat.filter(c => c.group === g && (s !== "net" || c.good_off !== "none"));
+    if (cs.length) h += `<optgroup label="${CSIDE[s]} · ${esc(g)}">` + cs.map(c => `<option value="${s}:${esc(c.key)}">${CSIDE[s].slice(0, 3)} ${esc(c.label)}</option>`).join("") + `</optgroup>`;
+  }));
+  return h;
+}
+function initChart(){
+  const cx = document.getElementById("cx"), cy = document.getElementById("cy"), o = chartOpts();
+  cx.innerHTML = o; cy.innerHTML = o; cx.value = "off:adj_epa"; cy.value = "def:adj_epa";
+  if (!cx.value) cx.selectedIndex = 0; if (!cy.value) cy.selectedIndex = 1;
+  cx.onchange = cy.onchange = drawScatter; document.getElementById("chl").oninput = drawScatter;
+  document.getElementById("cswap").onclick = () => { const t = cx.value; cx.value = cy.value; cy.value = t; drawScatter(); };
+  document.getElementById("crand").onclick = () => {
+    const vals = [...cx.options].map(x => x.value).filter(v => cGood(v) !== "none");
+    cx.value = vals[Math.floor(Math.random() * vals.length)]; cy.value = vals[Math.floor(Math.random() * vals.length)]; drawScatter(); };
+  drawScatter();
+}
 function drawScatter(){
-  const el = document.getElementById("scatter");
-  const pts = ST.off.map(o => ({t: o.team, x: o.adj_epa, y: (ST.def.find(d => d.team === o.team) || {}).adj_epa})).filter(p => ok(p.x) && ok(p.y));
-  if (!pts.length) { el.innerHTML = `<div class="small" style="padding:10px">Chart appears after the next automatic run.</div>`; return; }
-  const W = 900, H = 560, P = 46;
+  const el = document.getElementById("scatter"), vx = document.getElementById("cx").value, vy = document.getElementById("cy").value;
+  if (!vx || !vy) return;
+  const hl = document.getElementById("chl").value.toLowerCase().split(",").map(x => x.trim()).filter(Boolean);
+  const pts = ST.off.map(r => ({t: r.team, x: cVal(vx, r.team), y: cVal(vy, r.team)})).filter(p => ok(p.x) && ok(p.y));
+  if (!pts.length) { el.innerHTML = `<div class="small" style="padding:10px">No data for this pair yet.</div>`; return; }
+  const W = 900, H = 580, P = 50, fx = cGood(vx) === "low", fy = cGood(vy) === "low";
   const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-  const X = v => P + (v - x0) / (x1 - x0 || 1) * (W - 2*P);
-  const Y = v => P + (v - y0) / (y1 - y0 || 1) * (H - 2*P);   // lower EPA allowed = higher on chart
-  const mean = a => a.reduce((s,v) => s+v, 0) / a.length;
-  const mx = X(mean(xs)), my = Y(mean(ys)), s = 26;
+  const X = v => P + (fx ? x1 - v : v - x0) / (x1 - x0 || 1) * (W - 2*P);
+  const Y = v => H - P - (fy ? y1 - v : v - y0) / (y1 - y0 || 1) * (H - 2*P);
+  const mean = a => a.reduce((s, v) => s + v, 0) / a.length, mx = X(mean(xs)), my = Y(mean(ys));
+  const fX = FMT[cSpec(vx).c.fmt] || (v => num(v, 2)), fY = FMT[cSpec(vy).c.fmt] || (v => num(v, 2));
+  const dirX = cGood(vx) !== "none", dirY = cGood(vy) !== "none";
   let g = `<line x1="${mx}" x2="${mx}" y1="${P}" y2="${H-P}" stroke="var(--line)" stroke-dasharray="4 4"/><line x1="${P}" x2="${W-P}" y1="${my}" y2="${my}" stroke="var(--line)" stroke-dasharray="4 4"/>`;
-  g += `<text x="${W-P}" y="${P-14}" text-anchor="end" fill="var(--accent)" font-size="13" font-weight="700">Good offense · good defense</text>`;
-  g += `<text x="${W/2}" y="${H-10}" text-anchor="middle" fill="var(--muted)" font-size="12">Offense adj EPA/play →</text>`;
-  g += `<text x="14" y="${H/2}" fill="var(--muted)" font-size="12" transform="rotate(-90 14 ${H/2})" text-anchor="middle">Defense adj EPA/play allowed (better ↑)</text>`;
-  pts.forEach(p => {
-    const T = TEAMS[p.t] || {}, cx = X(p.x), cy = Y(p.y);
+  if (dirX && dirY) g += `<text x="${W-P}" y="${P-16}" text-anchor="end" fill="var(--accent)" font-size="13" font-weight="700">Better on both</text>`;
+  g += `<text x="${W/2}" y="${H-12}" text-anchor="middle" fill="var(--muted)" font-size="12">${esc(cLabel(vx))}${dirX ? " (better →)" : " →"}</text>`;
+  g += `<text x="16" y="${H/2}" fill="var(--muted)" font-size="12" transform="rotate(-90 16 ${H/2})" text-anchor="middle">${esc(cLabel(vy))}${dirY ? " (better ↑)" : " ↑"}</text>`;
+  const lit = t => hl.length && hl.some(h => t.toLowerCase().includes(h));
+  [...pts].sort((a, b) => lit(a.t) - lit(b.t)).forEach(p => {
+    const T = TEAMS[p.t] || {}, on = lit(p.t), s = on ? 38 : 26, op = hl.length && !on ? 0.22 : 1, cx = X(p.x), cy = Y(p.y);
+    const tip = `<title>${esc(p.t)}: ${esc(cLabel(vx))} ${fX(p.x)} · ${esc(cLabel(vy))} ${fY(p.y)}</title>`;
     g += (T.logo && /^https?:/.test(T.logo))
-      ? `<image href="${esc(T.logo)}" x="${cx-s/2}" y="${cy-s/2}" width="${s}" height="${s}"><title>${esc(p.t)}: off ${p.x.toFixed(3)}, def ${p.y.toFixed(3)}</title></image>`
-      : `<circle cx="${cx}" cy="${cy}" r="6" fill="${tcolor(p.t)}" stroke="var(--bg)"><title>${esc(p.t)}: off ${p.x.toFixed(3)}, def ${p.y.toFixed(3)}</title></circle>`;
+      ? `<image href="${esc(T.logo)}" x="${cx-s/2}" y="${cy-s/2}" width="${s}" height="${s}" opacity="${op}">${tip}</image>`
+      : `<circle cx="${cx}" cy="${cy}" r="${on ? 9 : 6}" fill="${tcolor(p.t)}" stroke="var(--bg)" opacity="${op}">${tip}</circle>`;
+    if (on) g += `<text x="${cx}" y="${cy + s/2 + 13}" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="700">${esc(p.t)}</text>`;
   });
-  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Offense vs defense adjusted EPA for every FBS team">${g}</svg>`;
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(cLabel(vx))} vs ${esc(cLabel(vy))} for every FBS team">${g}</svg>`;
 }
-
 
 // ---------- backtest ----------
 async function initAccuracy(){

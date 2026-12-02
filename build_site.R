@@ -451,10 +451,55 @@ sustain_text <- function(rows, o, d) {
   out
 }
 
+# ---------- play-by-play situational splits (down & distance, field zone) ----------
+SIT_DD <- c(d1_10 = "1st & 10+", d1_sh = "1st & short/goal", d2_s = "2nd & 1-3", d2_m = "2nd & 4-6",
+            d2_l = "2nd & 7-10", d2_xl = "2nd & 11+", d3_s = "3rd/4th & 1-3", d3_m = "3rd/4th & 4-6",
+            d3_l = "3rd/4th & 7-10", d3_xl = "3rd/4th & 11+")
+SIT_ZN <- c(z1 = "Own 1-24", z2 = "Own 25-49", z3 = "Midfield 50-41", z4 = "Opp 40-21", z5 = "Red zone 20-11", z6 = "Inside 10")
+SIT_SUB <- c(runrate = "Run Rate", run_sr = "Run SR%", pass_sr = "Pass SR%", run_epa = "EPA/Rush", pass_epa = "EPA/Dropback")
+sitp <- m$gt %>% filter(down %in% 1:4, !is.na(distance), !is.na(yards_to_goal), yards_to_goal > 0) %>%
+  mutate(type = ifelse(run_or_pass == "Run", "run", "pass"), run = as.numeric(type == "run"),
+         epa = suppressWarnings(as.numeric(ppa)), sr = as.numeric(success),
+         dd = case_when(down == 1 & distance >= 10 ~ "d1_10", down == 1 ~ "d1_sh",
+                        down == 2 & distance <= 3 ~ "d2_s", down == 2 & distance <= 6 ~ "d2_m",
+                        down == 2 & distance <= 10 ~ "d2_l", down == 2 ~ "d2_xl",
+                        distance <= 3 ~ "d3_s", distance <= 6 ~ "d3_m", distance <= 10 ~ "d3_l", TRUE ~ "d3_xl"),
+         zn = case_when(yards_to_goal > 75 ~ "z1", yards_to_goal > 50 ~ "z2", yards_to_goal > 40 ~ "z3",
+                        yards_to_goal > 20 ~ "z4", yards_to_goal > 10 ~ "z5", TRUE ~ "z6"))
+sit_lg <- sitp %>% group_by(type) %>% summarise(l_sr = mean(sr), l_epa = mean(epa, na.rm = TRUE), .groups = "drop")
+sit_oq <- sitp %>% group_by(offense_play, type) %>% summarise(o_sr = mean(sr), o_epa = mean(epa, na.rm = TRUE), .groups = "drop")
+sit_dq <- sitp %>% group_by(defense_play, type) %>% summarise(d_sr = mean(sr), d_epa = mean(epa, na.rm = TRUE), .groups = "drop")
+sitp <- sitp %>% left_join(sit_lg, by = "type") %>% left_join(sit_oq, by = c("offense_play", "type")) %>%
+  left_join(sit_dq, by = c("defense_play", "type")) %>%
+  mutate(sr_o = sr - (d_sr - l_sr), sr_d = sr - (o_sr - l_sr),       # schedule removed
+         epa_o = epa - (d_epa - l_epa), epa_d = epa - (o_epa - l_epa))
+SIT_K <- 25   # plays of league average blended into small samples
+sit_side <- function(tc, sfx) {
+  out <- tibble(team = fbs)
+  for (v in c("dd", "zn")) {
+    L <- sitp %>% group_by(k = .data[[v]], type) %>% summarise(ls = mean(sr), le = mean(epa, na.rm = TRUE), .groups = "drop")
+    LR <- sitp %>% group_by(k = .data[[v]]) %>% summarise(lr = mean(run), .groups = "drop")
+    x <- sitp %>% group_by(team = .data[[tc]], k = .data[[v]], type) %>%
+      summarise(n = n(), s = sum(.data[[paste0("sr_", sfx)]]), e = sum(.data[[paste0("epa_", sfx)]], na.rm = TRUE),
+                ne = sum(!is.na(.data[[paste0("epa_", sfx)]])), .groups = "drop") %>%
+      left_join(L, by = c("k", "type")) %>%
+      mutate(sr = (s + SIT_K * ls) / (n + SIT_K), epa = (e + SIT_K * le) / (ne + SIT_K))
+    w <- bind_rows(x %>% transmute(team, col = paste0("s_", k, "_", type, "_sr"), value = sr),
+                   x %>% transmute(team, col = paste0("s_", k, "_", type, "_epa"), value = epa),
+                   sitp %>% group_by(team = .data[[tc]], k = .data[[v]]) %>%
+                     summarise(n = n(), r = sum(run), .groups = "drop") %>% left_join(LR, by = "k") %>%
+                     transmute(team, col = paste0("s_", k, "_runrate"), value = (r + SIT_K * lr) / (n + SIT_K))) %>%
+      tidyr::pivot_wider(names_from = col, values_from = value)
+    out <- out %>% left_join(w, by = "team")
+  }
+  out
+}
+sit_off <- sit_side("offense_play", "o"); sit_def <- sit_side("defense_play", "d")
+
 stats_off <- side_table("offense_play", "defense_play", m$off_adj, run_u$off, pass_u$off, "off_", m$def_adj) %>%
-  left_join(stall_off %>% select(-any_of("series_n")), by = "team")
+  left_join(stall_off %>% select(-any_of("series_n")), by = "team") %>% left_join(sit_off, by = "team")
 stats_def <- side_table("defense_play", "offense_play", m$def_adj, run_u$def, pass_u$def, "def_", m$off_adj) %>%
-  left_join(stall_def %>% select(-any_of("series_n")), by = "team")
+  left_join(stall_def %>% select(-any_of("series_n")), by = "team") %>% left_join(sit_def, by = "team")
 
 # Catalog: label, group, format and which direction is good (for the offense side)
 cat_rows <- list(
@@ -514,6 +559,13 @@ cat_rows <- list(
 )
 catalog <- do.call(rbind, lapply(cat_rows, function(r)
   data.frame(key = r[1], label = r[2], group = r[3], fmt = r[4], good_off = r[5], stringsAsFactors = FALSE)))
+catalog$sit <- NA_character_; catalog$sub <- NA_character_
+sit_cat <- do.call(rbind, lapply(list(list(SIT_DD, "Down & distance"), list(SIT_ZN, "Field zone")), function(v)
+  do.call(rbind, lapply(names(v[[1]]), function(k) do.call(rbind, lapply(names(SIT_SUB), function(su)
+    data.frame(key = paste0("s_", k, "_", su), label = paste0(v[[1]][[k]], ": ", SIT_SUB[[su]]), group = v[[2]],
+               fmt = ifelse(grepl("epa", su), "epa", "pct"), good_off = ifelse(su == "runrate", "none", "high"),
+               sit = v[[1]][[k]], sub = SIT_SUB[[su]], stringsAsFactors = FALSE)))))))
+catalog <- rbind(catalog, sit_cat)
 catalog$good_def <- ifelse(catalog$good_off == "high", "low", ifelse(catalog$good_off == "low", "high", "none"))
 catalog$good_def[catalog$key == "sos"] <- "high"
 catalog <- catalog[catalog$key %in% union(names(stats_off), names(stats_def)), ]
