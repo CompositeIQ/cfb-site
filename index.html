@@ -39,6 +39,10 @@
   .pill b{color:var(--ink)}
   main{max-width:1180px;margin:0 auto;padding:6px 16px 80px}
   section{scroll-margin-top:70px}
+  section[hidden]{display:none!important}
+  .totop{margin:40px 0 10px;padding-top:22px;border-top:1px solid var(--line);text-align:center}
+  .totop button{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:10px 22px;font:inherit;font-weight:700;cursor:pointer}
+  .totop button:hover{border-color:var(--accent);color:var(--accent)}
   h2.sec{font-family:var(--display);font-size:30px;text-transform:uppercase;letter-spacing:.02em;margin:38px 0 4px}
   .sub{color:var(--muted);font-size:13px;margin:0 0 14px;max-width:80ch}
   /* chips + tabs */
@@ -409,7 +413,7 @@ function setMode(m){
   document.getElementById("teamv").style.display = m === "team" ? "" : "none";
   if (m === "team") drawTeam(); else drawBoard();
 }
-function showTeam(team){ document.getElementById("tsel").value = team; setMode("team"); document.getElementById("stats").scrollIntoView({behavior:"smooth"}); }
+function showTeam(team){ document.getElementById("tsel").value = team; setMode("team"); if (location.hash !== "#stats") location.hash = "#stats"; else showSec("stats"); }
 async function initStats(){
   const [cat, off, def] = await Promise.all([get("stats_catalog.json"), get("stats_off.json"), get("stats_def.json")]);
   if (!cat || !off || !def) { document.getElementById("board").innerHTML = `<div class="empty">Team stats appear after the next automatic run.</div>`; document.getElementById("mode").style.display = "none"; return; }
@@ -503,10 +507,20 @@ async function initAccuracy(){
 }
 // ---------- nav highlight ----------
 const secs = ["games","props","tracker","accuracy","stats","chart"];
-addEventListener("scroll", () => {
-  let cur = "games"; secs.forEach(id => { const e = document.getElementById(id); if (e && e.getBoundingClientRect().top < 120) cur = id; });
-  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#" + cur));
-}, {passive: true});
+function showSec(id, jump = true){
+  if (!secs.includes(id)) id = "games";
+  secs.forEach(s => { const e = document.getElementById(s); if (e) e.hidden = s !== id; });
+  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#" + id));
+  if (jump) scrollTo({top: 0});
+  if (id === "chart" && typeof drawScatter === "function") try { drawScatter(); } catch (e) {}
+}
+addEventListener("hashchange", () => showSec(location.hash.slice(1)));
+secs.forEach(id => { const e = document.getElementById(id); if (!e) return;
+  const d = document.createElement("div"); d.className = "totop";
+  d.innerHTML = `<button type="button">↑ Back to top</button>`;
+  d.querySelector("button").onclick = () => scrollTo({top: 0, behavior: "smooth"});
+  e.appendChild(d); });
+showSec(location.hash.slice(1), false);
 
 
 // ---------- props ----------
@@ -516,7 +530,8 @@ function propCard(x){
   const log = (Array.isArray(x.log) ? x.log : []).slice(-8).map(g => `<span class="tag" title="Week ${g.wk}">${esc(g.opp)} ${g.yds}</span>`).join(" ");
   const ctx = (Array.isArray(x.context) ? x.context : x.context ? [x.context] : []).map(c => `<p>${esc(c)}</p>`).join("");
   const diff = x.proj - x.avg, up = diff >= 0;
-  const ln = ok(x.line) ? `<span class="tag ${Math.abs(x.edge) >= (x.kind === "pass" ? 15 : 8) ? "hot" : ""}">Line ${x.line} · ${esc(x.lean)} by ${Math.abs(x.edge).toFixed(1)} · cleared ${esc(x.cleared)}</span>` : `<span class="tag">No line entered</span>`;
+  const pr = v => ok(v) ? (v > 0 ? "+" + v : String(v)) : "";
+  const ln = ok(x.line) ? `<span class="tag ${Math.abs(x.edge) >= (x.kind === "pass" ? 15 : 8) ? "hot" : ""}">Line ${x.line}${ok(x.over) ? ` (o${pr(x.over)} / u${pr(x.under)})` : ""} · ${esc(x.lean)} by ${Math.abs(x.edge).toFixed(1)}</span><span class="tag">Cleared it ${esc(x.cleared)}</span>${x.src ? `<span class="tag">${esc(x.src)}</span>` : ""}` : `<span class="tag">No line yet</span>`;
   return `<article class="gc" data-s="${esc((x.player + " " + x.team + " " + x.opp).toLowerCase())}" data-k="${x.kind}">
     <div class="pane">
       <div class="prof">${logo(x.team)}<h3 style="margin:0">${esc(x.player)}</h3></div>
