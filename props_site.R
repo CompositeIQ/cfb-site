@@ -84,12 +84,13 @@ for (W in pweeks[pweeks >= 4]) {
 BT_ <- list(); FIT_ <- list()
 for (kind in names(SETS_)) {
   D <- bind_rows(TRN[[kind]]); z <- SETS_[[kind]]$z; fo <- reformulate(z, "over")
-  e_m <- c(); e_a <- c()
+  e_m <- c(); e_a <- c(); e_r <- c()
   for (W in sort(unique(D$week))) {
     tr <- D[D$week < W, ]; te <- D[D$week == W, ]; if (nrow(tr) < 150 || !nrow(te)) next
-    e_m <- c(e_m, abs(te$avg + predict(lm(fo, data = tr), newdata = te) - te$yds)); e_a <- c(e_a, abs(te$avg - te$yds))
+    rr_ <- te$yds - (te$avg + predict(lm(fo, data = tr), newdata = te))
+    e_m <- c(e_m, abs(rr_)); e_a <- c(e_a, abs(te$avg - te$yds)); e_r <- c(e_r, rr_)
   }
-  BT_[[kind]] <- list(games = length(e_m), model_miss = round(mean(e_m), 1), avg_miss = round(mean(e_a), 1))
+  BT_[[kind]] <- list(games = length(e_m), model_miss = round(mean(e_m), 1), avg_miss = round(mean(e_a), 1), sd = round(sd(e_r), 1))
   FIT_[[kind]] <- lm(fo, data = D)
 }
 
@@ -200,6 +201,7 @@ for (i in seq_len(nrow(games_))) for (sd in 1:2) {
     gl <- L[L$pid == who$pid[j], ] %>% arrange(week); if (nrow(gl) < 3) next
     zs_ <- SETS_[[kind]]$z; nd <- as.data.frame(FZ_[FZ_$team == o, zs_]); if (!nrow(nd)) next
     avg <- mean(gl$yds); pj <- avg + as.numeric(predict(FIT_[[kind]], newdata = nd))
+    sdv <- sqrt((nrow(gl) * sd(gl$yds)^2 + 6 * BT_[[kind]]$sd^2) / (nrow(gl) + 6))
     keys <- if (kind == "rush") RK else PK
     kv <- lapply(names(keys), function(k) list(label = unname(keys[[k]]), value = FN_[[k]][FN_$team == o], fmt = unname(FMT[[k]]),
                                                  rank = rk1(FN_[[k]], o, FN_$team), of = sum(!is.na(FN_[[k]]))))
@@ -211,6 +213,7 @@ for (i in seq_len(nrow(games_))) for (sd in 1:2) {
       proj = round(pj, 1), avg = round(avg, 1), games = nrow(gl), vol = round(mean(tail(gl$vol, 4)), 1),
       line = ln, lean = if (is.na(ln)) NA else ifelse(pj > ln, "Over", "Under"), edge = if (is.na(ln)) NA else round(pj - ln, 1),
       cleared = if (is.na(ln)) NA else sprintf("%d of %d", sum(gl$yds > ln), nrow(gl)),
+      sd = round(sdv, 1), p_over = if (is.na(ln)) NA else round(1 - pnorm(ln, pj, sdv), 3),
       over = if (is.na(li)) NA else LNS$over[li], under = if (is.na(li)) NA else LNS$under[li], src = if (is.na(li)) NA else LNS$src[li],
       log = lapply(seq_len(nrow(gl)), function(r) list(wk = gl$week[r], opp = gl$opp[r], yds = gl$yds[r])),
       keys = kv, context = I(c(character(0), def_ctx(kind, o), ply_ctx(kind, who$pid[j], who$player[j], t))))
