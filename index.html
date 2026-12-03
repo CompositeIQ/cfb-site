@@ -51,6 +51,9 @@
   .chip.on{background:var(--accent);border-color:var(--accent);color:#04130c}
   input[type=search],select{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:9px 12px;font:inherit;width:100%;max-width:340px;margin-bottom:12px}
   /* game cards */
+  .gsel{display:flex;gap:8px;align-items:center;margin:10px 0 6px}.gsel select{flex:1;margin:0;max-width:none;font-size:15px;padding:11px 12px}
+  .gcount{margin:0 0 14px}
+  #slate .gc{max-width:980px}
   .games{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px}
   .gc{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;display:flex;flex-direction:column}
   .gc .stripe{height:5px;display:flex}.gc .stripe i{flex:1}
@@ -139,8 +142,10 @@
   <section id="games">
     <h2 class="sec" id="slate-h">This week</h2>
     <p class="sub">Opponent-adjusted, garbage time removed. Bars show which side wins each category: the longer the bar, the bigger the gap in national rank.</p>
-    <input type="search" id="gq" placeholder="Find a team…">
-    <div class="games" id="slate"></div>
+    <div class="chips" id="ggrp"><button class="chip on" data-g="time">By kickoff</button><button class="chip" data-g="conf">By conference</button><button class="chip" data-g="edge">Biggest model edge</button></div>
+    <div class="gsel"><button type="button" class="chip" id="gprev" aria-label="Previous game">‹ Prev</button><select id="gsel" aria-label="Choose a game"></select><button type="button" class="chip" id="gnext" aria-label="Next game">Next ›</button></div>
+    <div class="gcount small" id="gcount"></div>
+    <div id="slate"></div>
   </section>
 
   <section id="props">
@@ -297,26 +302,52 @@ function card(g, i){
     <div class="pane">${panes.breakdown}</div>
   </article>`;
 }
+const GS = {slate: [], grp: "time", cur: null, order: []};
+function confOf(t){ return (TEAMS[t] && TEAMS[t].conf) || "Other"; }
+function gLabel(g){ return `${g.away} at ${g.home}${g.spread ? " · " + g.spread : ""}`; }
+function buildPicker(){
+  const s = GS.slate, sel = document.getElementById("gsel"), groups = new Map();
+  const add = (k, i) => { if (!groups.has(k)) groups.set(k, []); if (!groups.get(k).includes(i)) groups.get(k).push(i); };
+  const t0 = g => g.start ? new Date(g.start).getTime() : 9e15;
+  if (GS.grp === "time") {
+    s.map((g,i) => i).sort((a,b) => t0(s[a]) - t0(s[b])).forEach(i => {
+      const g = s[i]; add(g.start ? new Date(g.start).toLocaleString([], {weekday:"long", month:"short", day:"numeric", hour:"numeric", minute:"2-digit"}) : "Time TBA", i); });
+  } else if (GS.grp === "conf") {
+    const keys = [...new Set(s.flatMap(g => [confOf(g.away), confOf(g.home)]))].sort((a,b) => (a === "Other") - (b === "Other") || a.localeCompare(b));
+    keys.forEach(k => s.map((g,i) => i).filter(i => confOf(s[i].away) === k || confOf(s[i].home) === k).sort((a,b) => t0(s[a]) - t0(s[b])).forEach(i => add(k, i)));
+  } else {
+    s.map((g,i) => i).sort((a,b) => Math.abs(s[b].projection?.sp_edge ?? 0) - Math.abs(s[a].projection?.sp_edge ?? 0)).forEach(i => add("Biggest gap between our projection and the spread", i));
+  }
+  GS.order = []; let h = "";
+  groups.forEach((ids, k) => { h += `<optgroup label="${esc(k)}">` + ids.map(i => { GS.order.push(i); return `<option value="${i}">${esc(gLabel(s[i]))}</option>`; }).join("") + `</optgroup>`; });
+  sel.innerHTML = h;
+  if (GS.cur === null || !GS.order.includes(GS.cur)) GS.cur = GS.order[0];
+  showGame(GS.cur);
+}
+function showGame(i){
+  const el = document.getElementById("slate"), sel = document.getElementById("gsel");
+  GS.cur = i; sel.value = String(i);
+  el.innerHTML = card(GS.slate[i], i);
+  const c = el.querySelector(".gc"), panes = PANES[i];
+  c.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
+    c.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
+    c.querySelector(".pane").innerHTML = panes[b.dataset.p];
+  });
+  const pos = GS.order.indexOf(i);
+  document.getElementById("gcount").textContent = `Game ${pos + 1} of ${GS.order.length}`;
+}
 function drawSlate(slate, meta){
   const el = document.getElementById("slate");
   if (meta) document.getElementById("slate-h").textContent = `Week ${meta.slate_week}`;
   if (!slate || !slate.length) { el.innerHTML = `<div class="empty">No lined FBS games for the upcoming week yet. This fills in automatically once sportsbooks post lines.</div>`; return; }
-  const order = slate.map((g,i) => [g,i]).sort((a,b) => {
-    const ea = Math.abs(a[0].projection?.sp_edge ?? 0), eb = Math.abs(b[0].projection?.sp_edge ?? 0);
-    return eb - ea;
-  });
-  el.innerHTML = order.map(([g,i]) => card(g,i)).join("");
-  el.querySelectorAll(".gc").forEach(c => {
-    const panes = PANES[+c.dataset.i];
-    c.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
-      c.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
-      c.querySelector(".pane").innerHTML = panes[b.dataset.p];
-    });
-  });
-  document.getElementById("gq").oninput = e => {
-    const q = e.target.value.toLowerCase();
-    el.querySelectorAll(".gc").forEach(c => c.style.display = c.dataset.teams.includes(q) ? "" : "none");
-  };
+  GS.slate = slate;
+  document.getElementById("gsel").onchange = e => showGame(+e.target.value);
+  const step = d => { const p = GS.order.indexOf(GS.cur), n = GS.order[(p + d + GS.order.length) % GS.order.length]; showGame(n); };
+  document.getElementById("gprev").onclick = () => step(-1);
+  document.getElementById("gnext").onclick = () => step(1);
+  document.querySelectorAll("#ggrp button").forEach(b => b.onclick = () => {
+    GS.grp = b.dataset.g; document.querySelectorAll("#ggrp button").forEach(x => x.classList.toggle("on", x === b)); buildPicker(); });
+  buildPicker();
 }
 
 // ---------- tracker ----------
