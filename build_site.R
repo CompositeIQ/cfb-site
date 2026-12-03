@@ -1103,7 +1103,8 @@ if (is.data.frame(ti) && "school" %in% names(ti)) {
               abbr = if ("abbreviation" %in% names(ti)) abbreviation else NA_character_,
               color = if ("color" %in% names(ti)) color else NA_character_,
               alt_color = if ("alt_color" %in% names(ti)) alt_color else NA_character_,
-              logo = if (!is.na(logo_col)) as.character(.data[[logo_col]]) else NA_character_)
+              logo = if (!is.na(logo_col)) as.character(.data[[logo_col]]) else NA_character_,
+              conf = if ("conference" %in% names(ti)) as.character(conference) else NA_character_)
   teams_out$logo <- sub("^c\\(\"|\".*$", "", teams_out$logo)
   wj(teams_out, "teams.json")
 }
