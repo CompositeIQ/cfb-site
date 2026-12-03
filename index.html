@@ -108,6 +108,7 @@
   .kpi span{color:var(--muted);font-size:12px}
   .chart{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px;margin-bottom:12px}
   .chart svg{width:100%;height:auto;display:block}
+  .vrow{display:flex;align-items:center;gap:10px;margin:4px 0 8px;font-size:13px;color:var(--muted)}.vrow input{flex:1}
   .tags{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
   #plist .pane h5{margin:14px 0 6px}
   .empty{color:var(--muted);padding:16px;background:var(--card);border:1px dashed var(--line);border-radius:14px}
@@ -276,6 +277,8 @@ function card(g, i){
     trends: [["away_off_trend", g.away + " offense"], ["home_def_trend", g.home + " defense"], ["home_off_trend", g.home + " offense"], ["away_def_trend", g.away + " defense"]]
       .map(([k, t]) => w[k] ? `<h5>${esc(t)}</h5><p>${esc(w[k])}</p>` : "").join("") +
       `<p class="small">Each game is graded against what both teams' ratings expected, so "played a better team" is taken out. Traits are correlations over about 10–12 games: patterns, not proof.</p>`,
+    field: g.fieldmap ? fieldMap(g.fieldmap.away, g.away, g.home) + fieldMap(g.fieldmap.home, g.home, g.away) +
+      `<p class="small">Each zone shows the offense's projected success rate there against this defense (offense rate + defense rate allowed − FBS average), blended by how often the offense runs in that zone. Green = offense edge, red = defense edge; OFF+/DEF+ = 3+ points over or under the FBS average. O/D = national rank (#1 = best).</p>` : `<p class="small">Field map appears after the next automatic run.</p>`,
     matchup: `<h5>${esc(g.away)} offense vs ${esc(g.home)} defense</h5>${bars(g.away_off, g.away, g.home)}<h5>${esc(g.home)} offense vs ${esc(g.away)} defense</h5>${bars(g.home_off, g.home, g.away)}`,
     run: P("away_run") + bars(g.away_run, g.away, g.home) + `<h5></h5>` + P("home_run") + bars(g.home_run, g.home, g.away),
     pass: P("away_pass") + bars(g.away_pass, g.away, g.home) + `<h5></h5>` + P("home_pass") + bars(g.home_pass, g.home, g.away),
@@ -284,7 +287,7 @@ function card(g, i){
     model: p ? `<p>${esc(p.text)}</p><p>${esc(p.evidence)}</p>` + (g.pressure && ok(g.pressure.away_proj) ? `<p>Projected pressure rate: ${esc(g.away)}'s QB ${pct(g.pressure.away_proj)}, ${esc(g.home)}'s QB ${pct(g.pressure.home_proj)} (FBS ${pct(g.pressure.fbs_avg)}). Shown for context; it is not in the projected score until the backtest says it helps.</p>` : "") : `<p class="small">No projection for this game yet.</p>`
   };
   PANES[i] = panes;
-  const names = {breakdown:"Breakdown", trends:"Trends", tendencies:"Play-calling", sustain:"Sustain", matchup:"Matchup", run:"Run", pass:"Pass", havoc:"Pressure", model:"Model"};
+  const names = {breakdown:"Breakdown", field:"Field map", trends:"Trends", tendencies:"Play-calling", sustain:"Sustain", matchup:"Matchup", run:"Run", pass:"Pass", havoc:"Pressure", model:"Model"};
   return `<article class="gc" data-i="${i}" data-teams="${esc((g.away + " " + g.home).toLowerCase())}">
     <div class="stripe"><i style="background:${tcolor(g.away)}"></i><i style="background:${tcolor(g.home)}"></i></div>
     <div class="gh"><span>${esc(when)}</span><span>${esc(g.provider || "")}</span></div>
@@ -523,8 +526,56 @@ secs.forEach(id => { const e = document.getElementById(id); if (!e) return;
 showSec(location.hash.slice(1), false);
 
 
+
+// ---------- field map ----------
+const FM_W = [24, 25, 9, 20, 10, 10];
+function fmColor(e){ if (!ok(e)) return "rgba(128,128,128,.18)"; const a = Math.min(.9, .14 + Math.abs(e) * 7); return e >= 0 ? `rgba(47,191,113,${a.toFixed(2)})` : `rgba(229,72,77,${a.toFixed(2)})`; }
+function fieldMap(z, off, def){
+  if (!Array.isArray(z) || !z.length) return `<p class="small">Field map not available for this matchup yet.</p>`;
+  const W = 420, H = 120, tot = FM_W.reduce((a,b) => a+b, 0); let x = 6, g = "";
+  z.forEach((q, i) => {
+    const w = (W - 12) * FM_W[i] / tot, e = q.edge, tag = !ok(e) ? "" : e >= .03 ? "OFF+" : e <= -.03 ? "DEF+" : "";
+    g += `<g><rect x="${x+1}" y="26" width="${w-2}" height="70" rx="6" fill="${fmColor(e)}" stroke="var(--line)"/>
+      <text x="${x+w/2}" y="48" text-anchor="middle" fill="var(--ink)" font-size="${w < 60 ? 10 : 12}" font-weight="700">${esc(q.zone.replace("Midfield ","Mid ").replace("Red zone ","RZ "))}</text>
+      <text x="${x+w/2}" y="68" text-anchor="middle" fill="var(--ink)" font-size="${w < 60 ? 12 : 15}" font-weight="800">${pct(q.exp)}</text>
+      <text x="${x+w/2}" y="86" text-anchor="middle" fill="var(--ink)" font-size="10" font-weight="700">${tag}</text>
+      <title>${esc(q.zone)}: projected success ${pct(q.exp)} vs FBS ${pct(q.lg)}. Runs ${pct(q.run_rate)} of plays.</title></g>`;
+    x += w;
+  });
+  g += `<text x="6" y="16" fill="var(--muted)" font-size="11">${esc(off)} drives this way →</text><text x="${W-6}" y="114" text-anchor="end" fill="var(--muted)" font-size="11">End zone</text>`;
+  const rk = r => ok(r) ? `#${r}` : "–";
+  const rows = z.map(q => `<tr><td>${esc(q.zone)}</td><td>${pct(q.run_rate)}</td>
+    <td>${pct(q.run.exp)} <span class="small">(O ${rk(q.run.orank)} · D ${rk(q.run.drank)})</span></td>
+    <td>${pct(q.pass.exp)} <span class="small">(O ${rk(q.pass.orank)} · D ${rk(q.pass.drank)})</span></td></tr>`).join("");
+  return `<h5>${esc(off)} offense vs ${esc(def)} defense</h5>
+    <div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(off)} offense against ${esc(def)} defense by field zone">${g}</svg></div>
+    <div class="wrap"><table><thead><tr><th>Zone</th><th>${esc(off)} runs</th><th>Run success</th><th>Pass success</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+// ---------- prop bell curve ----------
+function bellSvg(x, vol){
+  const v0 = ok(x.vol) && x.vol > 0 ? x.vol : 1, f = (vol || v0) / v0;
+  const mu = x.proj * f, sd = Math.max(5, (x.sd || 30) * Math.sqrt(f));
+  const lo = Math.max(x.kind === "rush" ? -15 : 0, mu - 3.2*sd), hi = mu + 3.2*sd, W = 420, H = 130, B = 104;
+  const X = v => 10 + (v - lo) / (hi - lo) * (W - 20), pdf = v => Math.exp(-0.5 * ((v - mu) / sd) ** 2);
+  let pts = []; for (let k = 0; k <= 80; k++) { const v = lo + (hi - lo) * k / 80; pts.push([X(v), B - pdf(v) * 84]); }
+  const path = "M" + pts.map(p => p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" L") + ` L${X(hi)} ${B} L${X(lo)} ${B} Z`;
+  let g = `<path d="${path}" fill="rgba(55,138,221,.22)" stroke="rgba(55,138,221,.9)" stroke-width="2"/>`;
+  g += `<line x1="${X(mu)}" x2="${X(mu)}" y1="18" y2="${B}" stroke="var(--ink)" stroke-dasharray="3 3"/><text x="${X(mu)}" y="14" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="700">Proj ${Math.round(mu)}</text>`;
+  let over = null;
+  if (ok(x.line)) {
+    const L = x.line, erf = t => { const s = Math.sign(t), a = Math.abs(t), q = 1/(1+0.3275911*a); return s*(1-(((((1.061405429*q-1.453152027)*q)+1.421413741)*q-0.284496736)*q+0.254829592)*q*Math.exp(-a*a)); };
+    over = 1 - 0.5 * (1 + erf((L - mu) / (sd * Math.SQRT2)));
+    const op = pts.filter(p => p[0] >= X(L)); if (op.length) g += `<path d="M${X(L)} ${B} L${op.map(p => p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" L")} L${X(hi)} ${B} Z" fill="rgba(55,138,221,.35)"/>`;
+    g += `<line x1="${X(L)}" x2="${X(L)}" y1="22" y2="${B+4}" stroke="#e5484d" stroke-width="2.5"/><text x="${X(L)+6}" y="34" fill="#e5484d" font-size="12" font-weight="700">Line ${L}</text>`;
+    g += `<text x="14" y="${B-8}" fill="var(--ink)" font-size="13" font-weight="700">Under ${Math.round(100*(1-over))}%</text><text x="${W-14}" y="${B-8}" text-anchor="end" fill="var(--ink)" font-size="13" font-weight="700">Over ${Math.round(100*over)}%</text>`;
+  }
+  g += `<text x="10" y="${H-6}" fill="var(--muted)" font-size="11">${Math.round(lo)}</text><text x="${W-10}" y="${H-6}" text-anchor="end" fill="var(--muted)" font-size="11">${Math.round(hi)} yds</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Projected yardage range">${g}</svg>`;
+}
+
 // ---------- props ----------
-const PR = {d: null, k: ""};
+const PR = {d: null, k: "", idx: []};
 function propCard(x){
   const keys = (Array.isArray(x.keys) ? x.keys : []).map(k => `<tr><td>${esc(k.label)}</td><td>${(FMT[k.fmt] || (v => num(v,2)))(k.value)}</td><td>${k.rank ? `<span class="rk ${k.rank <= 25 ? "t" : ""}">#${k.rank}</span> <span class="small">of ${k.of}</span>` : "–"}</td></tr>`).join("");
   const log = (Array.isArray(x.log) ? x.log : []).slice(-8).map(g => `<span class="tag" title="Week ${g.wk}">${esc(g.opp)} ${g.yds}</span>`).join(" ");
@@ -540,6 +591,9 @@ function propCard(x){
         <div class="kpi"><b>${num(x.avg,0)}</b><span>Season average (${x.games} games)</span></div>
         <div class="kpi"><b style="color:${up ? "var(--good)" : "var(--bad)"}">${up ? "+" : ""}${num(diff,0)}</b><span>Matchup adjustment</span></div></div>
       <div class="tags">${ln} <span class="tag">~${num(x.vol,0)} ${x.kind === "rush" ? "carries" : "attempts"} a game lately</span></div>
+      <h5>Projected range</h5>
+      <div class="chart bell" data-i="${PR.idx.indexOf(x)}">${bellSvg(x)}</div>
+      ${ok(x.vol) ? `<div class="vrow"><label>If he gets <b class="vout">${Math.round(x.vol)}</b> ${x.kind === "rush" ? "carries" : "attempts"}</label><input type="range" class="vsl" min="${Math.max(1, Math.round(x.vol*0.5))}" max="${Math.round(x.vol*1.6)+1}" step="1" value="${Math.round(x.vol)}"></div>` : ""}
       <h5>${esc(x.opp)} ${x.kind === "rush" ? "run" : "pass"} defense</h5>
       <div class="wrap"><table><tbody>${keys}</tbody></table></div>
       ${ctx ? `<h5>Context</h5>${ctx}` : ""}
@@ -552,7 +606,10 @@ function drawProps(){
   const q = document.getElementById("pq").value.toLowerCase();
   const rows = d.players.filter(x => (!PR.k || x.kind === PR.k) && (x.player + " " + x.team + " " + x.opp).toLowerCase().includes(q))
     .sort((a,b) => a.game.localeCompare(b.game) || a.team.localeCompare(b.team) || (a.kind === b.kind ? 0 : a.kind === "pass" ? -1 : 1));
+  PR.idx = rows;
   el.innerHTML = rows.map(propCard).join("") || `<div class="empty">No players match.</div>`;
+  el.querySelectorAll(".gc").forEach(c => { const b = c.querySelector(".bell"), sl = c.querySelector(".vsl"); if (!b || !sl) return;
+    const x = PR.idx[+b.dataset.i]; sl.oninput = () => { c.querySelector(".vout").textContent = sl.value; b.innerHTML = bellSvg(x, +sl.value); }; });
 }
 async function initProps(){
   PR.d = await get("props.json");
