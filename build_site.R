@@ -575,6 +575,25 @@ sit_side <- function(tc, sfx) {
 sit_off <- sit_side("offense_play", "o"); sit_def <- sit_side("defense_play", "d")
 add_passrate <- function(x) { for (cn in grep("_runrate$", names(x), value = TRUE)) x[[sub("_runrate$", "_passrate", cn)]] <- 1 - x[[cn]]; x }
 sit_off <- add_passrate(sit_off); sit_def <- add_passrate(sit_def)
+# field map: offense vs defense success in each field zone (run, pass, blended by the offense's run rate)
+SIT_ZLG <- sitp %>% group_by(k = zn, type) %>% summarise(l = mean(sr), .groups = "drop")
+SIT_ZRR <- sitp %>% group_by(k = zn) %>% summarise(lr = mean(run), .groups = "drop")
+fieldmap <- function(o, d) {
+  so <- sit_off[sit_off$team == o, ]; sdf <- sit_def[sit_def$team == d, ]
+  if (!nrow(so) || !nrow(sdf)) return(NULL)
+  lapply(names(SIT_ZN), function(z) {
+    one <- function(ty) {
+      k <- paste0("s_", z, "_", ty, "_sr"); lg <- SIT_ZLG$l[SIT_ZLG$k == z & SIT_ZLG$type == ty]
+      ov <- so[[k]]; dv <- sdf[[k]]
+      list(o = round(ov, 4), d = round(dv, 4), exp = round(ov + dv - lg, 4), lg = round(lg, 4),
+           orank = as.integer(rank(-sit_off[[k]], ties.method = "min")[sit_off$team == o]),
+           drank = as.integer(rank(sit_def[[k]], ties.method = "min")[sit_def$team == d]))
+    }
+    ru <- one("run"); pa <- one("pass"); rr <- so[[paste0("s_", z, "_runrate")]]; lrr <- SIT_ZRR$lr[SIT_ZRR$k == z]
+    ex <- rr * ru$exp + (1 - rr) * pa$exp; lgc <- lrr * ru$lg + (1 - lrr) * pa$lg
+    list(zone = unname(SIT_ZN[[z]]), run_rate = round(rr, 4), exp = round(ex, 4), lg = round(lgc, 4), edge = round(ex - lgc, 4), run = ru, pass = pa)
+  })
+}
 
 stats_off <- side_table("offense_play", "defense_play", m$off_adj, run_u$off, pass_u$off, "off_", m$def_adj) %>%
   left_join(stall_off %>% select(-any_of("series_n")), by = "team") %>% left_join(sit_off, by = "team") %>% left_join(press_off, by = "team")
@@ -980,7 +999,8 @@ if (is.data.frame(lines) && nrow(lines) > 0) {
          home_run = r4(hr), home_pass = r4(hp),
          away_havoc = r4(ah), home_havoc = r4(hh),
          away_pressure = if (nrow(apr)) r4(apr) else NULL, home_pressure = if (nrow(hpr)) r4(hpr) else NULL,
-         away_sustain = r4(as_), home_sustain = r4(hs_))
+         away_sustain = r4(as_), home_sustain = r4(hs_),
+         fieldmap = list(away = tryCatch(fieldmap(a, h), error = function(e) NULL), home = tryCatch(fieldmap(h, a), error = function(e) NULL)))
   })
 }
 wj(slate, "slate.json")
