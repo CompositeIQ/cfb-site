@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+`<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -137,6 +137,11 @@
   .zdk{margin-top:6px;font-size:13px;padding:6px 8px;border-radius:8px;background:rgba(47,191,113,.12)}
   .vbox{display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:var(--card2);border-radius:12px;padding:10px;margin:4px 0 6px}
   .vbox div{text-align:center;flex:1;min-width:70px}.vbox b{display:block;font-family:var(--score);font-size:24px;line-height:1}.vbox span{font-size:11px;color:var(--muted)}.vbox i{font-style:normal;color:var(--muted);font-weight:800}
+  .pgame{margin:0 0 30px}
+  .pgh{display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:14px;color:#fff;background:linear-gradient(105deg,var(--ca) 0 48%,var(--ch) 52% 100%);margin-bottom:12px}
+  .pgh b{flex:1;text-align:center;font-family:var(--display);font-size:24px;text-transform:uppercase;text-shadow:0 2px 8px rgba(0,0,0,.5)}.pgh b span{opacity:.7;font-size:16px}
+  .pgh .blogo{width:44px;height:44px;font-size:12px}
+  .pteam h4{font-family:var(--display);font-size:18px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:10px 0 8px}
   .tags{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
   #plist .pane h5{margin:14px 0 6px}
   .empty{color:var(--muted);padding:16px;background:var(--card);border:1px dashed var(--line);border-radius:14px}
@@ -264,7 +269,7 @@
     <div class="chips" id="pk"><button class="chip on" data-k="">All</button><button class="chip" data-k="rush">RB rushing</button><button class="chip" data-k="pass">QB passing</button></div>
     <input type="search" id="pq" placeholder="Find a player or team…">
     <div id="pbt"></div>
-    <div class="pgrid" id="plist"></div>
+    <div id="plist"></div>
   </section>
 
   <section id="tracker">
@@ -824,7 +829,17 @@ function drawProps(){
   const rows = d.players.filter(x => (!PR.k || x.kind === PR.k) && (x.player + " " + x.team + " " + x.opp).toLowerCase().includes(q))
     .sort((a,b) => a.game.localeCompare(b.game) || a.team.localeCompare(b.team) || (a.kind === b.kind ? 0 : a.kind === "pass" ? -1 : 1));
   PR.idx = rows;
-  el.innerHTML = rows.map(propCard).join("") || `<div class="empty">No players match.</div>`;
+  if (!rows.length) { el.innerHTML = `<div class="empty">No players match.</div>`; return; }
+  const byGame = new Map(); rows.forEach(x => { if (!byGame.has(x.game)) byGame.set(x.game, []); byGame.get(x.game).push(x); });
+  let h = "";
+  byGame.forEach((ps, gname) => {
+    const [aw, hm] = gname.split(" at ");
+    h += `<div class="pgame"><div class="pgh" style="--ca:${tcolor(aw)};--ch:${tcolor(hm)}">${bigLogo(aw)}<b>${esc(aw)} <span>at</span> ${esc(hm)}</b>${bigLogo(hm)}</div>`;
+    [aw, hm].forEach(t => { const tp = ps.filter(x => x.team === t); if (!tp.length) return;
+      h += `<div class="pteam"><h4>${esc(t)}</h4><div class="pgrid">${tp.map(propCard).join("")}</div></div>`; });
+    h += `</div>`;
+  });
+  el.innerHTML = h;
   countUp(el);
   el.querySelectorAll(".gc").forEach(c => { const b = c.querySelector(".bell"), sl = c.querySelector(".vsl"); if (!b || !sl) return;
     const x = PR.idx[+b.dataset.i]; sl.oninput = () => { c.querySelector(".vout").textContent = sl.value; b.innerHTML = bellSvg(x, +sl.value); }; });
