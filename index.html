@@ -135,6 +135,8 @@
   .zdt{font-weight:800;font-size:13px;margin-bottom:2px}
   .zdl{display:flex;justify-content:space-between;font-size:13px;padding:2px 0}.zdl span{color:var(--muted)}
   .zdk{margin-top:6px;font-size:13px;padding:6px 8px;border-radius:8px;background:rgba(47,191,113,.12)}
+  .vbox{display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:var(--card2);border-radius:12px;padding:10px;margin:4px 0 6px}
+  .vbox div{text-align:center;flex:1;min-width:70px}.vbox b{display:block;font-family:var(--score);font-size:24px;line-height:1}.vbox span{font-size:11px;color:var(--muted)}.vbox i{font-style:normal;color:var(--muted);font-weight:800}
   .tags{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
   #plist .pane h5{margin:14px 0 6px}
   .empty{color:var(--muted);padding:16px;background:var(--card);border:1px dashed var(--line);border-radius:14px}
@@ -258,7 +260,7 @@
 
   <section id="props">
     <h2 class="sec" id="props-h">Player props</h2>
-    <p class="sub">RB rushing yards and QB passing yards. Each projection starts from the player's season average and adjusts for the opponent's key defensive stats, the ones that best predicted yardage swings this season. Ranks: #1 = allows the least.</p>
+    <p class="sub">RB rushing yards and QB passing yards. Each projection starts from the player's average and adds what volume, his rate against defenses like this one, the opponent's defense and Vegas say, weighted by what tested best on this season's games. Ranks: #1 = allows the least.</p>
     <div class="chips" id="pk"><button class="chip on" data-k="">All</button><button class="chip" data-k="rush">RB rushing</button><button class="chip" data-k="pass">QB passing</button></div>
     <input type="search" id="pq" placeholder="Find a player or team…">
     <div id="pbt"></div>
@@ -802,6 +804,13 @@ function propCard(x){
       <div class="chart bell" data-i="${PR.idx.indexOf(x)}">${bellSvg(x)}</div>
       ${ok(x.vol) ? `<div class="vrow"><label>If he gets <b class="vout">${Math.round(x.vol)}</b> ${x.kind === "rush" ? "carries" : "attempts"}</label><input type="range" class="vsl" min="${Math.max(1, Math.round(x.vol*0.5))}" max="${Math.round(x.vol*1.6)+1}" step="1" value="${Math.round(x.vol)}"></div>` : ""}
       <div class="tags">${ln} <span class="tag">~${num(x.vol,0)} ${x.kind === "rush" ? "carries" : "attempts"} a game lately</span></div>
+      ${ok(x.team_vol) ? `<h5>How we got there</h5><div class="vbox">
+        <div><b>${num(x.team_vol,0)}</b><span>${esc(x.team)} ${x.kind === "rush" ? "carries" : "pass attempts"} projected</span></div><i>×</i>
+        <div><b>${pct(x.share)}</b><span>his share lately</span></div><i>=</i>
+        <div><b>${num(x.vol_team,1)}</b><span>${x.kind === "rush" ? "carries" : "attempts"} for him</span></div><i>×</i>
+        <div><b>${num(x.rate,2)}</b><span>yds per ${x.kind === "rush" ? "carry" : "attempt"} vs this D</span></div></div>
+        <p class="small">Team volume depends on how both offenses match up with the defenses (if ${esc(x.opp)}'s offense stalls, ${esc(x.team)} gets more snaps) and on ${esc(x.team)}'s run rate. The final number also weighs ${esc(x.opp)}'s defense, Vegas's team total, and his recent form, using the weights that tested best this season.</p>` : ""}
+      ${Array.isArray(x.comps) && x.comps.length ? `<h5>Most similar defenses he's faced</h5><div class="tags">${x.comps.map(c => `<span class="tag" title="Week ${c.wk}">${esc(c.opp)}: ${c.yds} yds on ${c.vol}</span>`).join("")}</div>` : ""}
       <h5>${esc(x.opp)} ${x.kind === "rush" ? "run" : "pass"} defense</h5>
       <div class="wrap"><table><tbody>${keys}</tbody></table></div>
       ${ctx ? `<h5>Context</h5>${ctx}` : ""}
