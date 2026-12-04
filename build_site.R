@@ -578,6 +578,34 @@ sit_off <- add_passrate(sit_off); sit_def <- add_passrate(sit_def)
 # field map: offense vs defense success in each field zone (run, pass, blended by the offense's run rate)
 SIT_ZLG <- sitp %>% group_by(k = zn, type) %>% summarise(l = mean(sr), .groups = "drop")
 SIT_ZRR <- sitp %>% group_by(k = zn) %>% summarise(lr = mean(run), .groups = "drop")
+# zone x down detail from the play-by-play: how each offense does, and what each defense allows, on each down in each zone
+zd_p <- sitp %>% mutate(dg = ifelse(down == 1, "1st", ifelse(down == 2, "2nd", "3rd/4th")),
+                        yg = suppressWarnings(as.numeric(yards_gained)),
+                        tdp = as.numeric(play_type %in% c("Rushing Touchdown", "Passing Touchdown")),
+                        conv = as.numeric((!is.na(yg) & yg >= distance) | tdp == 1))
+zd_sum <- function(df) df %>% summarise(n = n(), sr = mean(sr), ypp = mean(yg, na.rm = TRUE), conv = mean(conv), td = mean(tdp), .groups = "drop")
+ZD_O <- zd_p %>% group_by(team = offense_play, zn, dg, type) %>% zd_sum()
+ZD_D <- zd_p %>% group_by(team = defense_play, zn, dg, type) %>% zd_sum()
+ZD_L <- zd_p %>% group_by(zn, dg, type) %>% zd_sum()
+ZR_O <- zd_p %>% group_by(team = offense_play, zn, dg) %>% summarise(rr = mean(run), n = n(), .groups = "drop")
+ZR_D <- zd_p %>% group_by(team = defense_play, zn, dg) %>% summarise(rr = mean(run), n = n(), .groups = "drop")
+ZR_L <- zd_p %>% group_by(zn, dg) %>% summarise(rr = mean(run), .groups = "drop")
+ZD_K <- 8   # plays of FBS average blended into small samples for the "likely" numbers
+zone_downs <- function(o, d, z) lapply(c("1st", "2nd", "3rd/4th"), function(dg) {
+  pick <- function(tab, tm, ty) { r <- tab[tab$team == tm & tab$zn == z & tab$dg == dg & tab$type == ty, ]; if (nrow(r)) r[1, ] else NULL }
+  one <- function(ty) {
+    L <- ZD_L[ZD_L$zn == z & ZD_L$dg == dg & ZD_L$type == ty, ]; if (!nrow(L)) return(NULL)
+    O <- pick(ZD_O, o, ty); D <- pick(ZD_D, d, ty)
+    sh <- function(x, col) if (is.null(x)) L[[col]] else (x[[col]] * x$n + L[[col]] * ZD_K) / (x$n + ZD_K)
+    lk <- function(col) max(0, min(1, sh(O, col) + sh(D, col) - L[[col]]))
+    pk <- function(x) if (is.null(x)) list(n = 0L) else list(n = as.integer(x$n), sr = round(x$sr, 3), ypp = round(x$ypp, 1), conv = round(x$conv, 3), td = round(x$td, 3))
+    list(o = pk(O), d = pk(D), lg = pk(L), likely = list(sr = round(lk("sr"), 3), conv = round(lk("conv"), 3), td = round(lk("td"), 3)))
+  }
+  ro <- ZR_O[ZR_O$team == o & ZR_O$zn == z & ZR_O$dg == dg, ]; rd <- ZR_D[ZR_D$team == d & ZR_D$zn == z & ZR_D$dg == dg, ]
+  list(down = dg, rr_o = if (nrow(ro)) round(ro$rr, 3) else NA, n_o = if (nrow(ro)) as.integer(ro$n) else 0L,
+       rr_d = if (nrow(rd)) round(rd$rr, 3) else NA, rr_l = round(ZR_L$rr[ZR_L$zn == z & ZR_L$dg == dg], 3),
+       run = one("run"), pass = one("pass"))
+})
 fieldmap <- function(o, d) {
   so <- sit_off[sit_off$team == o, ]; sdf <- sit_def[sit_def$team == d, ]
   if (!nrow(so) || !nrow(sdf)) return(NULL)
@@ -591,7 +619,7 @@ fieldmap <- function(o, d) {
     }
     ru <- one("run"); pa <- one("pass"); rr <- so[[paste0("s_", z, "_runrate")]]; lrr <- SIT_ZRR$lr[SIT_ZRR$k == z]
     ex <- rr * ru$exp + (1 - rr) * pa$exp; lgc <- lrr * ru$lg + (1 - lrr) * pa$lg
-    list(zone = unname(SIT_ZN[[z]]), run_rate = round(rr, 4), exp = round(ex, 4), lg = round(lgc, 4), edge = round(ex - lgc, 4), run = ru, pass = pa)
+    list(zone = unname(SIT_ZN[[z]]), downs = tryCatch(zone_downs(o, d, z), error = function(e) NULL), run_rate = round(rr, 4), d_run_rate = round(sdf[[paste0("s_", z, "_runrate")]], 4), lg_run_rate = round(lrr, 4), exp = round(ex, 4), lg = round(lgc, 4), edge = round(ex - lgc, 4), run = ru, pass = pa)
   })
 }
 
@@ -1122,3 +1150,7 @@ message("Site data written: ", nrow(off), " teams, ", length(slate), " games in 
 # ---- Player props (RB rushing yards, QB passing yards) ----
 props_file <- c("props_site.R", "scripts/props_site.R"); props_file <- props_file[file.exists(props_file)][1]
 if (!is.na(props_file)) tryCatch(source(props_file), error = function(e) message("Props skipped: ", conditionMessage(e))) else message("Props skipped: props_site.R not found")
+
+# ---- Full game breakdowns (NFL-breakdown format) ----
+bd_file <- c("breakdown_site.R", "scripts/breakdown_site.R"); bd_file <- bd_file[file.exists(bd_file)][1]
+if (!is.na(bd_file)) tryCatch(source(bd_file), error = function(e) message("Breakdowns skipped: ", conditionMessage(e))) else message("Breakdowns skipped: breakdown_site.R not found")
